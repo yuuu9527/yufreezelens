@@ -35,15 +35,16 @@ yufreezelens://close
 - 截图/圆镜服务仅注入 SpringBoard。使用可选 `_UICreateScreenUIImage` 获取合成显示，而不是渲染 SpringBoard 自己的视图；接口缺失、失败或截图方向比例不符时不创建遮挡窗口。
 - 轻量 URL 桥与图片 UI 分离，只截获 `yufreezelens`；其他 URL 原样交还原方法。覆盖 UIKit 与 LaunchServices 同步/异步打开路径，先验证目标 selector 和基本 ABI。
 - Darwin notify 使用固定版本状态字，只有受限数值和 freeze/close 两个动作。没有任意文件路径、代码执行或截图传输。通知送达只表示请求已提交，不代表截图成功。
-- 圆镜和背景共享同一张静态图片；拖动/捏合只更新几何，不重复截图、不生成逐帧位图、不使用实时背景模糊。
-- 单个临时非 key UIWindow，镜外触摸阻断；玻璃彩边、细高光和阴影，不宣称等同参考照片的真实光学折射效果。
+- 圆镜和背景仍来自同一张静态截图；Metal 对上传一次的纹理按需绘制。镜片中部保持清晰准确的放大，外圈使用非线性径向采样模拟厚玻璃折射、轻微 RGB 色散、Fresnel 反射和位置相关高光，取消旧版彩虹描边。
+- 单个临时非 key UIWindow，镜外触摸阻断；透明倒角、双层反光和柔和阴影突出玻璃厚度。此为 **iOS 26 Liquid Glass 风格的自定义渲染**，不是在 iOS16 调用 iOS26 原生 UIGlassEffect，也不承诺与系统材质逐像素相同。
+- 不重新截图、不读取实时背景、不生成拖动逐帧 CPU 位图、不持续启动渲染计时器。Metal 不可用时保留原图放大和高光倒角，降级时没有 GPU 折射。
 - 锁屏 API 和监听必须可用才允许截图。延迟请求用 generation 取消，关闭后不会旧回调重开。
 
 ## 构建与验证
 
-公开仓库通过 GitHub Actions 使用固定 `roothide/theos`、iPhoneOS16.5 SDK，双架构 arm64/arm64e，最低系统 15.0。包版本为 `5.2.0-<run_number>`。
+公开仓库通过 GitHub Actions 使用固定 `roothide/theos`、iPhoneOS16.5 SDK，双架构 arm64/arm64e，最低系统 15.0。新增液态玻璃渲染升为 `5.3.0`；CI 从 control 的三段语义版本读取并追加构建号，不再固定版本。
 
-CI 直接执行生产 URL 解析/状态字代码回归，再进行双架构 SDK 语法检查、Theos 编译和 deb 验证：包身份、真实隐根依赖路径、两模块过滤器、arm64e ptrauth v2、代码页签名哈希及数字 root 所有者。
+CI 直接执行生产 URL 解析/状态字代码回归、13 核心文件和 6 手势方法字节一致性检查、玻璃几何/方向映射检查，提取实际嵌入的 MSL 着色器并用 Xcode Metal 2.0 编译和链接；再进行双架构 SDK 语法检查、Theos 编译和 deb 验证：包身份、真实隐根依赖路径、两模块过滤器、Metal/MetalKit 链接、arm64e ptrauth v2、代码页签名哈希及数字 root 所有者。
 
 **编译和离线检查不等于真机验证。** iOS16.1 上 URL 实际执行进程是否允许注入、Darwin 通知域、私有截图 API、横屏方向及系统手势仍需设备测试。DRM/安全内容可能是黑屏，插件不尝试绕过系统保护。
 

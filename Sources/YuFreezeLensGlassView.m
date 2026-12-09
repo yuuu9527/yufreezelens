@@ -1,0 +1,373 @@
+#import "YuFreezeLensGlassView.h"
+#import <Metal/Metal.h>
+#import <MetalKit/MetalKit.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <simd/simd.h>
+#import <math.h>
+
+// All vectors are 16-byte aligned, matching the MSL struct; no shared mutable MTLBuffer.
+typedef struct {
+    vector_float4 screen; // width, height, center.x - screen.minX, center.y - screen.minY
+    vector_float4 lens;   // local width, local height, zoom, radius (points)
+    vector_float4 light;  // normalized top-left light.xy, AA width (points), reserved
+    vector_float4 uvX;    // oriented display UV -> top-left CGImage texture UV
+    vector_float4 uvY;
+} yu_freezelens_Uniforms;
+_Static_assert(sizeof(yu_freezelens_Uniforms) == 80, "MSL uniform layout mismatch");
+
+// CI can json-decode the adjacent Objective-C literals between these markers.
+// YU_FREEZELENS_MSL_BEGIN
+static NSString *const yu_freezelens_MSL =
+@"#include <metal_stdlib>\n"
+@"using namespace metal;\n"
+@"struct yu_freezelens_Uniforms {\n"
+@"    float4 screen; float4 lens; float4 light; float4 uvX; float4 uvY;\n"
+@"};\n"
+@"struct yu_freezelens_Vertex { float4 position [[position]]; float2 uv; };\n"
+@"vertex yu_freezelens_Vertex yu_freezelens_vertex(uint id [[vertex_id]]) {\n"
+@"    const float2 p[3] = {float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0)};\n"
+@"    yu_freezelens_Vertex out;\n"
+@"    out.position = float4(p[id], 0.0, 1.0);\n"
+@"    out.uv = float2((p[id].x + 1.0) * 0.5, (1.0 - p[id].y) * 0.5);\n"
+@"    return out;\n"
+@"}\n"
+@"float4 yu_freezelens_sample(texture2d<float> image, float2 uv,\n"
+@"                            constant yu_freezelens_Uniforms &u) {\n"
+@"    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);\n"
+@"    float2 raw = float2(dot(u.uvX.xy, uv) + u.uvX.z, dot(u.uvY.xy, uv) + u.uvY.z);\n"
+@"    return image.sample(s, raw, level(0.0));\n"
+@"}\n"
+@"fragment float4 yu_freezelens_fragment(yu_freezelens_Vertex in [[stage_in]],\n"
+@"    texture2d<float> image [[texture(0)]],\n"
+@"    constant yu_freezelens_Uniforms &u [[buffer(0)]]) {\n"
+@"    float2 q = (in.uv - 0.5) * u.lens.xy;\n"
+@"    float r = length(q);\n"
+@"    float R = u.lens.w;\n"
+@"    float aa = max(u.light.z, 0.5 * length(float2(dfdx(r), dfdy(r))));\n"
+@"    float coverage = 1.0 - smoothstep(max(0.0, R - aa), R, r);\n"
+@"    if (coverage <= 0.0) return float4(0.0);\n"
+@"    float rho = r / R;\n"
+@"    float2 n = q / max(r, 0.0001);\n"
+@"    // Planar, sharp center through .65R; smooth nonlinear convex annulus.\n"
+@"    float annulus = smoothstep(0.65, 1.0, rho);\n"
+@"    float bulge = 0.08 * R * (4.0 * annulus * (1.0 - annulus));\n"
+@"    float2 bent = q - n * bulge;\n"
+@"    // Exactly the host's ScaleToFill formula, including nonzero bounds origin.\n"
+@"    float2 uv = (u.screen.zw + bent / u.lens.z) / u.screen.xy;\n"
+@"    float4 c = yu_freezelens_sample(image, uv, u);\n"
+@"    float3 rgb = c.rgb;\n"
+@"    // Tiny spectral separation only near the rim, at most 1.2 local points.\n"
+@"    float dispersion = 1.2 * smoothstep(0.80, 0.97, rho);\n"
+@"    if (dispersion > 0.001) {\n"
+@"        float2 delta = n * dispersion / (u.lens.z * u.screen.xy);\n"
+@"        float4 red = yu_freezelens_sample(image, uv + delta, u);\n"
+@"        float4 blue = yu_freezelens_sample(image, uv - delta, u);\n"
+@"        // MTKTextureLoader's CGImage upload is premultiplied; match center alpha.\n"
+@"        rgb.r = red.r * c.a / max(red.a, 0.0001);\n"
+@"        rgb.b = blue.b * c.a / max(blue.a, 0.0001);\n"
+@"    }\n"
+@"    float facing = dot(n, u.light.xy);\n"
+@"    float lit = max(facing, 0.0);\n"
+@"    float back = max(-facing, 0.0);\n"
+@"    float fresnel = pow(smoothstep(0.68, 1.0, rho), 2.5);\n"
+@"    float rim = exp(-pow((rho - 0.968) / 0.024, 2.0));\n"
+@"    float shade = annulus * (0.018 + 0.055 * back * back) * (1.0 - 0.35 * rim);\n"
+@"    float specular = pow(lit, 7.0) * (0.035 * fresnel + 0.24 * rim);\n"
+@"    specular += 0.025 * pow(back, 4.0) * fresnel;\n"
+@"    rgb *= 1.0 - shade;\n"
+@"    rgb = mix(rgb, float3(0.96, 0.985, 1.0) * c.a, specular);\n"
+@"    // Linear-light shading, sRGB texture decode/target encode, premultiplied AA.\n"
+@"    return float4(rgb * coverage, c.a * coverage);\n"
+@"}\n";
+// YU_FREEZELENS_MSL_END
+
+static void yu_freezelens_LogFailure(NSString *stage) {
+    // Never log the screenshot, its metadata, or a pixel dump.
+    NSLog(@"[YuFreezeLens] Liquid Glass unavailable (%@).", stage);
+}
+
+static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
+    // Reject tiny/astronomical geometry before converting CGFloat to GPU floats.
+    return isfinite(bounds.origin.x) && isfinite(bounds.origin.y) &&
+        isfinite(bounds.size.width) && isfinite(bounds.size.height) &&
+        bounds.size.width >= 0.001 && bounds.size.height >= 0.001 &&
+        bounds.size.width <= 1000000.0 && bounds.size.height <= 1000000.0 &&
+        isfinite(center.x) && isfinite(center.y) &&
+        isfinite(center.x - bounds.origin.x) && isfinite(center.y - bounds.origin.y) &&
+        fabs(center.x - bounds.origin.x) <= 1000000.0 &&
+        fabs(center.y - bounds.origin.y) <= 1000000.0;
+}
+
+@interface YuFreezeLensGlassView () <MTKViewDelegate> {
+    MTKView *_yu_freezelens_metalView;
+    id<MTLDevice> _yu_freezelens_device;
+    id<MTLCommandQueue> _yu_freezelens_queue;
+    id<MTLRenderPipelineState> _yu_freezelens_pipeline;
+    id<MTLTexture> _yu_freezelens_texture;
+    yu_freezelens_Uniforms _yu_freezelens_uniforms;
+    BOOL _yu_freezelens_hasGeometry;
+    BOOL _yu_freezelens_released;
+}
+- (void)yu_freezelens_resizeDrawable;
+@end
+
+@implementation YuFreezeLensGlassView
+
++ (NSString *)yu_freezelens_shaderSource {
+    return yu_freezelens_MSL;
+}
+
+- (nullable instancetype)initWithImage:(UIImage *)image {
+    if (![NSThread isMainThread]) {
+        yu_freezelens_LogFailure(@"requires main thread");
+        return nil;
+    }
+    UIImage *still = image.images.firstObject ?: image;
+    CGImageRef cgImage = still.CGImage;
+    if (!still || !cgImage || CGImageGetWidth(cgImage) == 0 || CGImageGetHeight(cgImage) == 0 ||
+        !isfinite(still.size.width) || !isfinite(still.size.height) ||
+        still.size.width <= 0.0 || still.size.height <= 0.0) {
+        yu_freezelens_LogFailure(@"invalid image");
+        return nil;
+    }
+    self = [super initWithFrame:CGRectMake(0.0, 0.0, 230.0, 230.0)];
+    if (!self) return nil;
+    _yu_freezelens_device = MTLCreateSystemDefaultDevice();
+    _yu_freezelens_queue = [_yu_freezelens_device newCommandQueue];
+    if (!_yu_freezelens_device || !_yu_freezelens_queue) {
+        yu_freezelens_LogFailure(@"Metal device/queue");
+        return nil;
+    }
+
+    MTLCompileOptions *compileOptions = [[MTLCompileOptions alloc] init];
+    compileOptions.languageVersion = MTLLanguageVersion2_0;
+    compileOptions.fastMathEnabled = YES;
+    NSError *error = nil;
+    // One compilation per instance, never per layout/gesture. No process-wide texture cache.
+    id<MTLLibrary> library = [_yu_freezelens_device newLibraryWithSource:yu_freezelens_MSL
+                                                              options:compileOptions error:&error];
+    id<MTLFunction> vertex = [library newFunctionWithName:@"yu_freezelens_vertex"];
+    id<MTLFunction> fragment = [library newFunctionWithName:@"yu_freezelens_fragment"];
+    if (!library || !vertex || !fragment) {
+        yu_freezelens_LogFailure(@"shader compilation");
+        return nil;
+    }
+    MTLRenderPipelineDescriptor *pipeline = [[MTLRenderPipelineDescriptor alloc] init];
+    pipeline.label = @"yu_freezelens_glass";
+    pipeline.vertexFunction = vertex;
+    pipeline.fragmentFunction = fragment;
+    pipeline.rasterSampleCount = 1;
+    MTLRenderPipelineColorAttachmentDescriptor *color = pipeline.colorAttachments[0];
+    color.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    color.blendingEnabled = YES;
+    color.rgbBlendOperation = MTLBlendOperationAdd;
+    color.alphaBlendOperation = MTLBlendOperationAdd;
+    color.sourceRGBBlendFactor = MTLBlendFactorOne;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    _yu_freezelens_pipeline = [_yu_freezelens_device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+    if (!_yu_freezelens_pipeline) {
+        yu_freezelens_LogFailure(@"render pipeline");
+        return nil;
+    }
+
+    MTKTextureLoader *loader = [[MTKTextureLoader alloc] initWithDevice:_yu_freezelens_device];
+    NSDictionary<MTKTextureLoaderOption, id> *options = @{
+        MTKTextureLoaderOptionSRGB: @YES,
+        MTKTextureLoaderOptionOrigin: MTKTextureLoaderOriginTopLeft,
+        MTKTextureLoaderOptionTextureUsage: @(MTLTextureUsageShaderRead),
+        MTKTextureLoaderOptionTextureStorageMode: @(MTLStorageModePrivate),
+        MTKTextureLoaderOptionAllocateMipmaps: @NO,
+        MTKTextureLoaderOptionGenerateMipmaps: @NO
+    };
+    // The only image upload. The view keeps neither still, cgImage nor the loader.
+    _yu_freezelens_texture = [loader newTextureWithCGImage:cgImage options:options error:&error];
+    if (!_yu_freezelens_texture) {
+        yu_freezelens_LogFailure(@"snapshot texture");
+        return nil;
+    }
+
+    // Display-oriented normalized UV -> raw CGImage UV. Loader fixes storage origin;
+    // the vertex stage already makes local +Y point down, so no second vertical flip.
+    switch (still.imageOrientation) {
+        case UIImageOrientationUp:
+            _yu_freezelens_uniforms.uvX = (vector_float4){1, 0, 0, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){0, 1, 0, 0}; break;
+        case UIImageOrientationDown:
+            _yu_freezelens_uniforms.uvX = (vector_float4){-1, 0, 1, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){0, -1, 1, 0}; break;
+        case UIImageOrientationLeft:
+            _yu_freezelens_uniforms.uvX = (vector_float4){0, -1, 1, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){1, 0, 0, 0}; break;
+        case UIImageOrientationRight:
+            _yu_freezelens_uniforms.uvX = (vector_float4){0, 1, 0, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){-1, 0, 1, 0}; break;
+        case UIImageOrientationUpMirrored:
+            _yu_freezelens_uniforms.uvX = (vector_float4){-1, 0, 1, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){0, 1, 0, 0}; break;
+        case UIImageOrientationDownMirrored:
+            _yu_freezelens_uniforms.uvX = (vector_float4){1, 0, 0, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){0, -1, 1, 0}; break;
+        case UIImageOrientationLeftMirrored:
+            _yu_freezelens_uniforms.uvX = (vector_float4){0, 1, 0, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){1, 0, 0, 0}; break;
+        case UIImageOrientationRightMirrored:
+            _yu_freezelens_uniforms.uvX = (vector_float4){0, -1, 1, 0};
+            _yu_freezelens_uniforms.uvY = (vector_float4){-1, 0, 1, 0}; break;
+    }
+
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.userInteractionEnabled = NO;
+    self.isAccessibilityElement = NO;
+    _yu_freezelens_metalView = [[MTKView alloc] initWithFrame:self.bounds device:_yu_freezelens_device];
+    if (!_yu_freezelens_metalView) {
+        yu_freezelens_LogFailure(@"Metal view");
+        return nil;
+    }
+    _yu_freezelens_metalView.paused = YES;
+    _yu_freezelens_metalView.enableSetNeedsDisplay = YES;
+    _yu_freezelens_metalView.autoResizeDrawable = NO;
+    _yu_freezelens_metalView.opaque = NO;
+    _yu_freezelens_metalView.backgroundColor = UIColor.clearColor;
+    _yu_freezelens_metalView.userInteractionEnabled = NO;
+    _yu_freezelens_metalView.isAccessibilityElement = NO;
+    _yu_freezelens_metalView.framebufferOnly = YES;
+    _yu_freezelens_metalView.colorPixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    _yu_freezelens_metalView.sampleCount = 1;
+    _yu_freezelens_metalView.clearColor = MTLClearColorMake(0, 0, 0, 0);
+    _yu_freezelens_metalView.hidden = YES; // Stay clear until valid host geometry arrives.
+    CAMetalLayer *metalLayer = (CAMetalLayer *)_yu_freezelens_metalView.layer;
+    metalLayer.opaque = NO;
+    metalLayer.maximumDrawableCount = 2;
+    metalLayer.allowsNextDrawableTimeout = YES;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    metalLayer.colorspace = space;
+    if (space) CGColorSpaceRelease(space);
+    _yu_freezelens_metalView.delegate = self; // MTKView's delegate is weak.
+    [self addSubview:_yu_freezelens_metalView];
+    return self;
+}
+
+- (void)yu_freezelens_updateForBounds:(CGRect)screenBounds
+                             center:(CGPoint)screenCenter
+                               zoom:(CGFloat)zoom
+                           diameter:(CGFloat)diameter {
+    if (![NSThread isMainThread] || _yu_freezelens_released) return;
+    if (!yu_freezelens_ValidScreen(screenBounds, screenCenter)) {
+        _yu_freezelens_hasGeometry = NO;
+        _yu_freezelens_metalView.hidden = YES;
+        return;
+    }
+    CGFloat z = isfinite(zoom) ? MIN(6.0, MAX(1.0, zoom)) : 1.0;
+    CGFloat d = isfinite(diameter) && diameter > 0.0 ? MIN(420.0, MAX(1.0, diameter)) : 230.0;
+    CGFloat x = screenCenter.x - screenBounds.origin.x;
+    CGFloat y = screenCenter.y - screenBounds.origin.y;
+    _yu_freezelens_uniforms.screen = (vector_float4){(float)screenBounds.size.width,
+        (float)screenBounds.size.height, (float)x, (float)y};
+    _yu_freezelens_uniforms.lens.z = (float)z;
+    // Gently shift a fixed upper-left light with screen position, never with a sensor.
+    CGFloat nx = MIN(1.0, MAX(0.0, x / screenBounds.size.width)) - 0.5;
+    CGFloat ny = MIN(1.0, MAX(0.0, y / screenBounds.size.height)) - 0.5;
+    vector_float2 light = simd_normalize((vector_float2){(float)(-0.65 + 0.22 * nx),
+                                                       (float)(-0.78 + 0.16 * ny)});
+    _yu_freezelens_uniforms.light = (vector_float4){light.x, light.y, 0.75f, 0.0f};
+    _yu_freezelens_hasGeometry = YES;
+    // Changing bounds preserves this view's center and does not move the host lens.
+    CGRect local = CGRectMake(0.0, 0.0, d, d);
+    if (!CGRectEqualToRect(self.bounds, local)) self.bounds = local;
+    [self yu_freezelens_resizeDrawable];
+    [_yu_freezelens_metalView setNeedsDisplay]; // UIKit coalesces rapid pan/pinch updates.
+}
+
+- (void)yu_freezelens_resizeDrawable {
+    MTKView *view = _yu_freezelens_metalView;
+    if (!view || _yu_freezelens_released) return;
+    CGSize size = self.bounds.size;
+    if (!isfinite(size.width) || !isfinite(size.height) ||
+        size.width <= 0.0 || size.height <= 0.0 ||
+        size.width > 1000000.0 || size.height > 1000000.0) {
+        view.hidden = YES;
+        return;
+    }
+    view.frame = self.bounds;
+    CGFloat scale = (self.window.screen ?: UIScreen.mainScreen).scale;
+    scale = isfinite(scale) && scale > 0.0 ? MIN(2.0, scale) : 1.0;
+    scale = MIN(scale, 840.0 / MAX(size.width, size.height));
+    CGSize pixels = CGSizeMake(MAX(1.0, ceil(size.width * scale)),
+                               MAX(1.0, ceil(size.height * scale)));
+    view.contentScaleFactor = scale;
+    if (!CGSizeEqualToSize(view.drawableSize, pixels)) view.drawableSize = pixels;
+    _yu_freezelens_uniforms.lens.x = (float)size.width;
+    _yu_freezelens_uniforms.lens.y = (float)size.height;
+    _yu_freezelens_uniforms.lens.w = (float)(MIN(size.width, size.height) * 0.5);
+    view.hidden = !_yu_freezelens_hasGeometry;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self yu_freezelens_resizeDrawable];
+    if (_yu_freezelens_hasGeometry) [_yu_freezelens_metalView setNeedsDisplay];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self yu_freezelens_resizeDrawable];
+    if (self.window && _yu_freezelens_hasGeometry) [_yu_freezelens_metalView setNeedsDisplay];
+}
+
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
+    (void)size;
+    if (!_yu_freezelens_released && _yu_freezelens_hasGeometry) [view setNeedsDisplay];
+}
+
+- (void)drawInMTKView:(MTKView *)view {
+    if (![NSThread isMainThread] || _yu_freezelens_released || !_yu_freezelens_hasGeometry ||
+        view != _yu_freezelens_metalView || view.hidden ||
+        !_yu_freezelens_texture || !_yu_freezelens_pipeline || !_yu_freezelens_queue) return;
+    MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
+    if (!pass) return; // Detached/offscreen views need not have a drawable yet.
+    id<CAMetalDrawable> drawable = view.currentDrawable;
+    if (!drawable) return;
+    // commandBuffer (NOT commandBufferWithUnretainedReferences) keeps in-flight resources safe.
+    id<MTLCommandBuffer> command = [_yu_freezelens_queue commandBuffer];
+    if (!command) return;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return;
+    yu_freezelens_Uniforms uniforms = _yu_freezelens_uniforms;
+    [encoder setRenderPipelineState:_yu_freezelens_pipeline];
+    [encoder setFragmentTexture:_yu_freezelens_texture atIndex:0];
+    // Metal copies these 80 bytes now; consecutive gestures cannot overwrite in-flight uniforms.
+    [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+    [command presentDrawable:drawable];
+    [command commit]; // No completion block, view capture, wait, notification or repeating loop.
+}
+
+- (void)yu_freezelens_releaseResources {
+    if (![NSThread isMainThread] || _yu_freezelens_released) return;
+    _yu_freezelens_released = YES;
+    _yu_freezelens_hasGeometry = NO;
+    MTKView *view = _yu_freezelens_metalView;
+    view.delegate = nil;
+    view.paused = YES;
+    view.enableSetNeedsDisplay = NO;
+    view.hidden = YES;
+    [view releaseDrawables];
+    [view removeFromSuperview];
+    _yu_freezelens_metalView = nil;
+    _yu_freezelens_texture = nil;
+    _yu_freezelens_pipeline = nil;
+    _yu_freezelens_queue = nil;
+    _yu_freezelens_device = nil;
+    _yu_freezelens_uniforms = (yu_freezelens_Uniforms){0};
+    // ARC also releases everything on deallocation if the host omits explicit teardown.
+    // Already-submitted work owns its resources only until the GPU finishes; no CPU wait.
+}
+
+@end

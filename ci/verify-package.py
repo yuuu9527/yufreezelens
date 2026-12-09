@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run in CI and again on the downloaded artifact. No runtime claims."""
-import os,sys,pathlib,subprocess,tempfile,struct,plistlib,hashlib,json,io,tarfile
+import os,sys,pathlib,subprocess,tempfile,struct,plistlib,hashlib,json,io,tarfile,re
 
 def out(*args):return subprocess.check_output(args).decode().strip()
 def paths(root):return [pathlib.Path(x) for x in out('rg','--files','--hidden','-uuu',str(root)).splitlines()]
@@ -49,7 +49,12 @@ def macho(path):
 def main():
  packages=[p for p in paths('packages') if p.suffix=='.deb'] if len(sys.argv)==1 else [pathlib.Path(sys.argv[1])]
  assert len(packages)==1
- package=packages[0];version='5.2.0-'+os.environ['GITHUB_RUN_NUMBER']
+ package=packages[0]
+ control=(pathlib.Path(__file__).resolve().parents[1]/'control').read_text()
+ versions=[line.split(':',1)[1].strip() for line in control.splitlines() if line.startswith('Version:')]
+ assert len(versions)==1
+ base=re.fullmatch(r'(\d+\.\d+\.\d+)(?:-\d+)?',versions[0]);assert base
+ version=base.group(1)+'-'+os.environ['GITHUB_RUN_NUMBER']
  assert tuple(out('dpkg-deb','-f',str(package),f) for f in ('Package','Version','Architecture'))==('com.yu.freezelens',version,'iphoneos-arm64e')
  assert out('dpkg-deb','-f',str(package),'Name')=='鱼鱼放大镜'
  assert out('dpkg-deb','-f',str(package),'Depends')=='mobilesubstrate'
@@ -62,6 +67,10 @@ def main():
    binaries[name]=macho(dll[0])
    if name=='YuFreezeLens':
     assert b'YuFreezeLensViewController' in dll[0].read_bytes() and b'_UICreateScreenUIImage' in dll[0].read_bytes()
+    assert b'YuFreezeLensGlassView' in dll[0].read_bytes()
+    for slices in binaries[name]:
+     assert '/System/Library/Frameworks/Metal.framework/Metal' in slices['dependencies']
+     assert '/System/Library/Frameworks/MetalKit.framework/MetalKit' in slices['dependencies']
    else:
     assert b'yufreezelens' in dll[0].read_bytes() and b'openURL:configuration:completionHandler:' in dll[0].read_bytes()
     assert b'YuFreezeLensViewController' not in dll[0].read_bytes()

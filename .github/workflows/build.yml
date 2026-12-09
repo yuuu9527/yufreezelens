@@ -28,10 +28,14 @@ jobs:
         id: version
         run: |
           python3 - <<'PY'
-          import os,pathlib
+          import os,pathlib,re
           path=pathlib.Path('control')
-          version='5.2.0-'+os.environ['GITHUB_RUN_NUMBER']
           lines=path.read_text().splitlines()
+          bases=[line.split(':',1)[1].strip() for line in lines if line.startswith('Version:')]
+          assert len(bases)==1
+          match=re.fullmatch(r'(\d+\.\d+\.\d+)(?:-\d+)?',bases[0])
+          assert match, 'control requires a three-part semantic version'
+          version=match.group(1)+'-'+os.environ['GITHUB_RUN_NUMBER']
           path.write_text('\n'.join('Version: '+version if line.startswith('Version: ') else line for line in lines)+'\n')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('version='+version+'\n')
           PY
@@ -50,5 +54,5 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
-          body: URL 触发定格整屏，拖动玻璃圆镜放大。Roothide 专用；编译及离线检查通过，需真机测试。
+          body: 新版自定义液态玻璃镜片：边缘折射、轻微色散、透明倒角与位置相关高光。URL 冻结拖动功能不变。Roothide 专用，非 iOS26 原生组件；需真机测试。
           files: packages/*.deb
