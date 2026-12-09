@@ -68,6 +68,10 @@ def main():
    if name=='YuFreezeLens':
     assert b'YuFreezeLensViewController' in dll[0].read_bytes() and b'_UICreateScreenUIImage' in dll[0].read_bytes()
     assert b'YuFreezeLensGlassView' in dll[0].read_bytes()
+    assert b'yu_freezelens_encoded' in dll[0].read_bytes()
+    assert b'newTextureViewWithPixelFormat:' in dll[0].read_bytes()
+    assert b'yu_freezelens_topReflection' not in dll[0].read_bytes()
+    assert b'yu_freezelens_bottomReflection' not in dll[0].read_bytes()
     for slices in binaries[name]:
      assert '/System/Library/Frameworks/Metal.framework/Metal' in slices['dependencies']
      assert '/System/Library/Frameworks/MetalKit.framework/MetalKit' in slices['dependencies']

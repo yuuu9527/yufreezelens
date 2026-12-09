@@ -33,8 +33,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 @property (nonatomic, strong) CAGradientLayer *yu_freezelens_glassRim;
 @property (nonatomic, strong) CAShapeLayer *yu_freezelens_glassRimMask;
 @property (nonatomic, strong) CAShapeLayer *yu_freezelens_glassOutline;
-@property (nonatomic, strong) CAShapeLayer *yu_freezelens_topReflection;
-@property (nonatomic, strong) CAShapeLayer *yu_freezelens_bottomReflection;
 @property (nonatomic) CGFloat zoom;
 @property (nonatomic) CGFloat requestedDiameter;
 @property (nonatomic) CGFloat effectiveDiameter;
@@ -123,20 +121,20 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassOutline.lineWidth = 0.65;
     [self.lens.layer addSublayer:self.yu_freezelens_glassOutline];
 
-    // Broad transparent bevel plus razor-thin double reflections, not a rainbow outline.
+    // A restrained narrow bevel; colored highlights come from image dispersion, not paint.
     self.yu_freezelens_glassBevel = [CAGradientLayer layer];
     self.yu_freezelens_glassBevel.type = kCAGradientLayerConic;
     self.yu_freezelens_glassBevel.startPoint = CGPointMake(0.5, 0.5);
     self.yu_freezelens_glassBevel.endPoint = CGPointMake(0.5, 0.0);
     self.yu_freezelens_glassBevel.colors = @[
-        (id)[UIColor colorWithWhite:1 alpha:0.26].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.035].CGColor,
-        (id)[UIColor colorWithWhite:0.05 alpha:0.14].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.19].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.035].CGColor,
-        (id)[UIColor colorWithWhite:0.03 alpha:0.12].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.32].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.26].CGColor
+        (id)[UIColor colorWithWhite:1 alpha:0.06].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.008].CGColor,
+        (id)[UIColor colorWithWhite:0.05 alpha:0.06].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.045].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.008].CGColor,
+        (id)[UIColor colorWithWhite:0.03 alpha:0.05].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.075].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.06].CGColor
     ];
     self.yu_freezelens_glassBevelMask = [CAShapeLayer layer];
     self.yu_freezelens_glassBevelMask.fillColor = UIColor.clearColor.CGColor;
@@ -149,14 +147,14 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassRim.startPoint = CGPointMake(0.5, 0.5);
     self.yu_freezelens_glassRim.endPoint = CGPointMake(0.5, 0.0);
     self.yu_freezelens_glassRim.colors = @[
-        (id)[UIColor colorWithWhite:1 alpha:0.88].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.20].CGColor,
-        (id)[UIColor colorWithWhite:0.0 alpha:0.35].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.70].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.24].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.045].CGColor,
+        (id)[UIColor colorWithWhite:0.0 alpha:0.20].CGColor,
         (id)[UIColor colorWithWhite:1 alpha:0.18].CGColor,
-        (id)[UIColor colorWithWhite:0.0 alpha:0.26].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.94].CGColor,
-        (id)[UIColor colorWithWhite:1 alpha:0.88].CGColor
+        (id)[UIColor colorWithWhite:1 alpha:0.04].CGColor,
+        (id)[UIColor colorWithWhite:0.0 alpha:0.16].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.28].CGColor,
+        (id)[UIColor colorWithWhite:1 alpha:0.24].CGColor
     ];
     self.yu_freezelens_glassRimMask = [CAShapeLayer layer];
     self.yu_freezelens_glassRimMask.fillColor = UIColor.clearColor.CGColor;
@@ -164,19 +162,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassRimMask.lineWidth = 1.1;
     self.yu_freezelens_glassRim.mask = self.yu_freezelens_glassRimMask;
     [self.lens.layer addSublayer:self.yu_freezelens_glassRim];
-
-    self.yu_freezelens_topReflection = [CAShapeLayer layer];
-    self.yu_freezelens_topReflection.fillColor = UIColor.clearColor.CGColor;
-    self.yu_freezelens_topReflection.strokeColor = [UIColor colorWithWhite:1 alpha:0.65].CGColor;
-    self.yu_freezelens_topReflection.lineWidth = 1.8;
-    self.yu_freezelens_topReflection.lineCap = kCALineCapRound;
-    [self.lens.layer addSublayer:self.yu_freezelens_topReflection];
-    self.yu_freezelens_bottomReflection = [CAShapeLayer layer];
-    self.yu_freezelens_bottomReflection.fillColor = UIColor.clearColor.CGColor;
-    self.yu_freezelens_bottomReflection.strokeColor = [UIColor colorWithWhite:1 alpha:0.32].CGColor;
-    self.yu_freezelens_bottomReflection.lineWidth = 2.6;
-    self.yu_freezelens_bottomReflection.lineCap = kCALineCapRound;
-    [self.lens.layer addSublayer:self.yu_freezelens_bottomReflection];
 
     self.zoomLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.zoomLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
@@ -245,7 +230,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.lensContent.layer.cornerRadius = d * 0.5;
     self.lens.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:circle].CGPath;
     self.yu_freezelens_glassView.frame = circle;
-    CGFloat bevel = MIN(17.0, MAX(10.0, d * 0.055));
+    CGFloat bevel = MIN(7.0, MAX(3.5, d * 0.024));
     self.yu_freezelens_glassOutline.frame = circle;
     self.yu_freezelens_glassOutline.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.6, 0.6)].CGPath;
     self.yu_freezelens_glassBevel.frame = circle;
@@ -255,13 +240,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassRim.frame = circle;
     self.yu_freezelens_glassRimMask.frame = circle;
     self.yu_freezelens_glassRimMask.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1.4, 1.4)].CGPath;
-    self.yu_freezelens_topReflection.frame = circle;
-    self.yu_freezelens_bottomReflection.frame = circle;
-    CGPoint midpoint = CGPointMake(d * 0.5, d * 0.5);
-    self.yu_freezelens_topReflection.path = [UIBezierPath bezierPathWithArcCenter:midpoint radius:d * 0.5 - 5.0
-        startAngle:(CGFloat)(M_PI * 1.09) endAngle:(CGFloat)(M_PI * 1.62) clockwise:YES].CGPath;
-    self.yu_freezelens_bottomReflection.path = [UIBezierPath bezierPathWithArcCenter:midpoint radius:d * 0.5 - 7.0
-        startAngle:(CGFloat)(M_PI * 0.12) endAngle:(CGFloat)(M_PI * 0.40) clockwise:YES].CGPath;
     self.zoomLabel.frame = CGRectMake((d - 48.0) * 0.5, MAX(0.0, d - 31.0), 48.0, 18.0);
     [CATransaction commit];
     UIEdgeInsets safe = self.view.safeAreaInsets;
@@ -300,8 +278,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     CATransform3D reflection = CATransform3DMakeRotation(angle, 0, 0, 1);
     self.yu_freezelens_glassBevel.transform = reflection;
     self.yu_freezelens_glassRim.transform = reflection;
-    self.yu_freezelens_topReflection.transform = reflection;
-    self.yu_freezelens_bottomReflection.transform = reflection;
     [self.yu_freezelens_glassView yu_freezelens_updateForBounds:b center:self.sampleCenter zoom:z diameter:self.effectiveDiameter];
     self.zoomLabel.text = [NSString stringWithFormat:@"%.1f×", (double)z];
     self.lens.accessibilityValue = [NSString stringWithFormat:@"%.1f 倍", (double)z];

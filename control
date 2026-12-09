@@ -1,8 +1,8 @@
 Package: com.yu.freezelens
 Name: 鱼鱼放大镜
-Version: 5.3.0
+Version: 5.3.1
 Architecture: iphoneos-arm
-Description: URL-triggered frozen-screen glass magnifier
+Description: 戳链接定格画面，拖着圆镜瞅细节。入口 yufreezelens://freeze，双击或×收摊。
 Maintainer: 鱼教兽
 Author: 鱼教兽
 Section: Yu-Tweaks

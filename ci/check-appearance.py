@@ -17,6 +17,11 @@ def check():
  assert 'half - (self.lens.center.y - CGRectGetMinY(b)) * z,' in ui
  assert 'self.lens.layer.shadowPath' in ui and 'self.lensContent.clipsToBounds = YES' in ui
  assert 'yu_freezelens_releaseResources' in ui
+ assert 'yu_freezelens_topReflection' not in ui and 'yu_freezelens_bottomReflection' not in ui
+ assert 'bezierPathWithArcCenter:' not in ui, 'No decorative white arcs'
+ assert '_requestedDiameter = requested > 0.0 ? yu_freezelens_Clamp(requested, 140.0, 420.0) : 230.0;' in ui
+ assert 'self.effectiveDiameter = MIN(self.requestedDiameter, available);' in ui
+ assert '_zoom = yu_freezelens_Clamp(yu_freezelens_Number(zoom, 2.0), 1.0, 6.0);' in ui
  for name,digest in GESTURES.items():
   needle='- ('+name
   start=ui.index(needle)

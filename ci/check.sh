@@ -8,6 +8,7 @@ clang -fobjc-arc -Wall -Werror -ISources -framework Foundation -framework CoreGr
 "$work/test-command"
 python3 ci/check-appearance.py
 python3 ci/check-glass.py "$work/yu-freezelens.metal"
+python3 ci/check-glass-color.py
 # Compile the exact embedded production shader with the same Metal 2.0 language version.
 xcrun --sdk iphoneos metal -std=ios-metal2.0 -mios-version-min=15.0 -c "$work/yu-freezelens.metal" -o "$work/yu-freezelens.air"
 xcrun --sdk iphoneos metallib "$work/yu-freezelens.air" -o "$work/yu-freezelens.metallib"

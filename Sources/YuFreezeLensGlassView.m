@@ -31,11 +31,20 @@ static NSString *const yu_freezelens_MSL =
 @"    out.uv = float2((p[id].x + 1.0) * 0.5, (1.0 - p[id].y) * 0.5);\n"
 @"    return out;\n"
 @"}\n"
+@"float3 yu_freezelens_linear(float3 value) {\n"
+@"    value = max(value, float3(0.0));\n"
+@"    return select(value / 12.92, pow((value + 0.055) / 1.055, float3(2.4)), value > float3(0.04045));\n"
+@"}\n"
+@"float3 yu_freezelens_encoded(float3 value) {\n"
+@"    value = max(value, float3(0.0));\n"
+@"    return select(value * 12.92, 1.055 * pow(value, float3(1.0 / 2.4)) - 0.055, value > float3(0.0031308));\n"
+@"}\n"
 @"float4 yu_freezelens_sample(texture2d<float> image, float2 uv,\n"
 @"                            constant yu_freezelens_Uniforms &u) {\n"
 @"    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);\n"
 @"    float2 raw = float2(dot(u.uvX.xy, uv) + u.uvX.z, dot(u.uvY.xy, uv) + u.uvY.z);\n"
-@"    return image.sample(s, raw, level(0.0));\n"
+@"    float4 encoded = image.sample(s, raw, level(0.0));\n"
+@"    return float4(yu_freezelens_linear(encoded.rgb / max(encoded.a, 0.0001)) * encoded.a, encoded.a);\n"
 @"}\n"
 @"fragment float4 yu_freezelens_fragment(yu_freezelens_Vertex in [[stage_in]],\n"
 @"    texture2d<float> image [[texture(0)]],\n"
@@ -48,16 +57,16 @@ static NSString *const yu_freezelens_MSL =
 @"    if (coverage <= 0.0) return float4(0.0);\n"
 @"    float rho = r / R;\n"
 @"    float2 n = q / max(r, 0.0001);\n"
-@"    // Planar, sharp center through .65R; smooth nonlinear convex annulus.\n"
-@"    float annulus = smoothstep(0.65, 1.0, rho);\n"
-@"    float bulge = 0.08 * R * (4.0 * annulus * (1.0 - annulus));\n"
+@"    // Planar, sharp center through .78R; restrained optical annulus.\n"
+@"    float annulus = smoothstep(0.78, 1.0, rho);\n"
+@"    float bulge = 0.035 * R * (4.0 * annulus * (1.0 - annulus));\n"
 @"    float2 bent = q - n * bulge;\n"
 @"    // Exactly the host's ScaleToFill formula, including nonzero bounds origin.\n"
 @"    float2 uv = (u.screen.zw + bent / u.lens.z) / u.screen.xy;\n"
 @"    float4 c = yu_freezelens_sample(image, uv, u);\n"
 @"    float3 rgb = c.rgb;\n"
-@"    // Tiny spectral separation only near the rim, at most 1.2 local points.\n"
-@"    float dispersion = 1.2 * smoothstep(0.80, 0.97, rho);\n"
+@"    // Content-dependent chromatic fringes, never a painted rainbow outline.\n"
+@"    float dispersion = 2.4 * smoothstep(0.86, 0.985, rho);\n"
 @"    if (dispersion > 0.001) {\n"
 @"        float2 delta = n * dispersion / (u.lens.z * u.screen.xy);\n"
 @"        float4 red = yu_freezelens_sample(image, uv + delta, u);\n"
@@ -69,15 +78,16 @@ static NSString *const yu_freezelens_MSL =
 @"    float facing = dot(n, u.light.xy);\n"
 @"    float lit = max(facing, 0.0);\n"
 @"    float back = max(-facing, 0.0);\n"
-@"    float fresnel = pow(smoothstep(0.68, 1.0, rho), 2.5);\n"
-@"    float rim = exp(-pow((rho - 0.968) / 0.024, 2.0));\n"
-@"    float shade = annulus * (0.018 + 0.055 * back * back) * (1.0 - 0.35 * rim);\n"
-@"    float specular = pow(lit, 7.0) * (0.035 * fresnel + 0.24 * rim);\n"
-@"    specular += 0.025 * pow(back, 4.0) * fresnel;\n"
+@"    float fresnel = pow(smoothstep(0.82, 1.0, rho), 2.5);\n"
+@"    float rim = exp(-pow((rho - 0.980) / 0.012, 2.0));\n"
+@"    float shade = annulus * (0.006 + 0.022 * back * back) * (1.0 - 0.35 * rim);\n"
+@"    float specular = pow(lit, 7.0) * (0.008 * fresnel + 0.045 * rim);\n"
+@"    specular += 0.005 * pow(back, 4.0) * fresnel;\n"
 @"    rgb *= 1.0 - shade;\n"
 @"    rgb = mix(rgb, float3(0.96, 0.985, 1.0) * c.a, specular);\n"
-@"    // Linear-light shading, sRGB texture decode/target encode, premultiplied AA.\n"
-@"    return float4(rgb * coverage, c.a * coverage);\n"
+@"    // UNORM texture/target: exactly one explicit decode and one encode, premultiplied AA.\n"
+@"    float3 outputRGB = yu_freezelens_encoded(rgb / max(c.a, 0.0001)) * c.a;\n"
+@"    return float4(outputRGB * coverage, c.a * coverage);\n"
 @"}\n";
 // YU_FREEZELENS_MSL_END
 
@@ -158,7 +168,7 @@ static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
     pipeline.fragmentFunction = fragment;
     pipeline.rasterSampleCount = 1;
     MTLRenderPipelineColorAttachmentDescriptor *color = pipeline.colorAttachments[0];
-    color.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    color.pixelFormat = MTLPixelFormatBGRA8Unorm;
     color.blendingEnabled = YES;
     color.rgbBlendOperation = MTLBlendOperationAdd;
     color.alphaBlendOperation = MTLBlendOperationAdd;
@@ -174,9 +184,9 @@ static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
 
     MTKTextureLoader *loader = [[MTKTextureLoader alloc] initWithDevice:_yu_freezelens_device];
     NSDictionary<MTKTextureLoaderOption, id> *options = @{
-        MTKTextureLoaderOptionSRGB: @YES,
+        MTKTextureLoaderOptionSRGB: @NO,
         MTKTextureLoaderOptionOrigin: MTKTextureLoaderOriginTopLeft,
-        MTKTextureLoaderOptionTextureUsage: @(MTLTextureUsageShaderRead),
+        MTKTextureLoaderOptionTextureUsage: @(MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView),
         MTKTextureLoaderOptionTextureStorageMode: @(MTLStorageModePrivate),
         MTKTextureLoaderOptionAllocateMipmaps: @NO,
         MTKTextureLoaderOptionGenerateMipmaps: @NO
@@ -186,6 +196,19 @@ static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
     if (!_yu_freezelens_texture) {
         yu_freezelens_LogFailure(@"snapshot texture");
         return nil;
+    }
+    // Some CGImage uploads override the loader's SRGB option. Normalize the actual
+    // format, not just the requested option, so the shader never decodes twice.
+    MTLPixelFormat format = _yu_freezelens_texture.pixelFormat;
+    if (format == MTLPixelFormatRGBA8Unorm_sRGB || format == MTLPixelFormatBGRA8Unorm_sRGB) {
+        MTLPixelFormat rawFormat = format == MTLPixelFormatRGBA8Unorm_sRGB ?
+            MTLPixelFormatRGBA8Unorm : MTLPixelFormatBGRA8Unorm;
+        _yu_freezelens_texture = [_yu_freezelens_texture newTextureViewWithPixelFormat:rawFormat];
+        format = _yu_freezelens_texture.pixelFormat;
+    }
+    if (!_yu_freezelens_texture || (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm)) {
+        yu_freezelens_LogFailure(@"unsupported snapshot color format");
+        return nil; // Preserve the original UIImageView rather than display wrong colors.
     }
 
     // Display-oriented normalized UV -> raw CGImage UV. Loader fixes storage origin;
@@ -234,7 +257,7 @@ static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
     _yu_freezelens_metalView.userInteractionEnabled = NO;
     _yu_freezelens_metalView.isAccessibilityElement = NO;
     _yu_freezelens_metalView.framebufferOnly = YES;
-    _yu_freezelens_metalView.colorPixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    _yu_freezelens_metalView.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
     _yu_freezelens_metalView.sampleCount = 1;
     _yu_freezelens_metalView.clearColor = MTLClearColorMake(0, 0, 0, 0);
     _yu_freezelens_metalView.hidden = YES; // Stay clear until valid host geometry arrives.

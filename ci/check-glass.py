@@ -12,11 +12,11 @@ def shader_source():
 def smooth(a,b,x):
  t=max(0,min(1,(x-a)/(b-a)));return t*t*(3-2*t)
 def check(source):
- assert 'float annulus = smoothstep(0.65, 1.0, rho);' in source
- assert 'float bulge = 0.08 * R * (4.0 * annulus * (1.0 - annulus));' in source
+ assert 'float annulus = smoothstep(0.78, 1.0, rho);' in source
+ assert 'float bulge = 0.035 * R * (4.0 * annulus * (1.0 - annulus));' in source
  assert '(u.screen.zw + bent / u.lens.z) / u.screen.xy' in source
- assert '1.2 * smoothstep(0.80, 0.97, rho)' in source
- assert 'return float4(rgb * coverage, c.a * coverage);' in source
+ assert '2.4 * smoothstep(0.86, 0.985, rho)' in source
+ assert 'return float4(outputRGB * coverage, c.a * coverage);' in source
  implementation=(ROOT/'Sources/YuFreezeLensGlassView.m').read_text()
  assert implementation.count('newTextureWithCGImage:')==1
  assert '_yu_freezelens_metalView.paused = YES' in implementation
@@ -38,11 +38,11 @@ def check(source):
   R=diameter/2
   previous=-1
   for i in range(10001):
-   rho=i/10000;w=smooth(.65,1,rho);bulge=.08*R*4*w*(1-w)
+   rho=i/10000;w=smooth(.78,1,rho);bulge=.035*R*4*w*(1-w)
    bent=R*rho-bulge
-   assert math.isfinite(bent) and 0<=bent<=R+1e-8 and 0<=bulge<=.08*R+1e-8
+   assert math.isfinite(bent) and 0<=bent<=R+1e-8 and 0<=bulge<=.035*R+1e-8
    assert bent>=previous-1e-8,'Annulus must not fold radial coordinates'
-   assert rho>.65 or bulge==0,'Magnification center must remain planar'
+   assert rho>.78 or bulge==0,'Magnification center must remain planar'
    previous=bent;checks+=1
  for width,height,ox,oy in ((393,852,0,0),(852,393,0,0),(393,852,-71,33)):
   for cx,cy in ((ox,oy),(ox+width/2,oy+height/2),(ox+width,oy+height)):

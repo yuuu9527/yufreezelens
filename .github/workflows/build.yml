@@ -54,5 +54,5 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
-          body: 新版自定义液态玻璃镜片：边缘折射、轻微色散、透明倒角与位置相关高光。URL 冻结拖动功能不变。Roothide 专用，非 iOS26 原生组件；需真机测试。
+          body: 镜片不再自带美白：去白雾、减小边缘弯曲、删除上下白弧线；保留圆形与原尺寸倍率，增加细微彩色色散。URL yufreezelens://freeze，拖动/捏合查看，双击或×关闭。Roothide 专用，非原生 iOS26 材质，新外观需真机验收。
           files: packages/*.deb
