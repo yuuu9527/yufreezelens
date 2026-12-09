@@ -16,12 +16,12 @@ env:
 jobs:
   build:
     name: Build (roothide)
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '15.4'
+          xcode-version: '16.4'
       - name: Setup pinned Roothide Theos and iPhoneOS16.5 SDK
         run: bash ci/setup-roothide.sh
       - name: Set package version
