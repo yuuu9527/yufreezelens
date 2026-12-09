@@ -1,0 +1,18 @@
+Glassify material attribution
+
+Portions of the liquid-lens distance profile and weighted spectral sampling are
+adapted from Glassify, Copyright © 2026 Hung Phan, under Apache License 2.0.
+Source: https://github.com/dotdot911/Glassify
+Reference commit: a8e52aa9c015502fb68d5f81687698f11df6977d
+Upstream did not contain a NOTICE file at that commit; this notice is supplied
+by FreezeLens to identify the adapted portions and modifications.
+
+Modified files: Sources/YuFreezeLensGlassView.m
+Changes: a softened circular distance profile with a capped edge displacement;
+seven weighted samples of one frozen screenshot; explicit sRGB premultiplied
+color normalization; subtle two-lobe spectral environment reflection; no live
+backdrop capture, blur, tint mask, content portal, lift animation, or framework
+integration. This is an adaptation, not a pixel-identical Glassify renderer.
+
+The complete applicable license accompanies this notice as Glassify-LICENSE.
+No affiliation, endorsement, or trademark license is implied.

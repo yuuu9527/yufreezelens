@@ -4,6 +4,11 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <simd/simd.h>
 #import <math.h>
+#import <stdlib.h>
+
+// Material profile and weighted spectral sampling adapted from Glassify.
+// Copyright © 2026 Hung Phan; Apache-2.0. See packaged Glassify-LICENSE/NOTICE.
+// Modified for a frozen circular magnifier: no live backdrop, blur, or lift animation.
 
 // All vectors are 16-byte aligned, matching the MSL struct; no shared mutable MTLBuffer.
 typedef struct {
@@ -57,23 +62,36 @@ static NSString *const yu_freezelens_MSL =
 @"    if (coverage <= 0.0) return float4(0.0);\n"
 @"    float rho = r / R;\n"
 @"    float2 n = q / max(r, 0.0001);\n"
-@"    // Planar, sharp center through .78R; restrained optical annulus.\n"
-@"    float annulus = smoothstep(0.78, 1.0, rho);\n"
-@"    float bulge = 0.035 * R * (4.0 * annulus * (1.0 - annulus));\n"
+@"    // Glassify's signed-distance lens profile, softened to prevent radial folding.\n"
+@"    // The original profile uses an abrupt edge; smooth depth makes a gentle bevel.\n"
+@"    float depth = smoothstep(0.0, 0.24 * R, max(R - r, 0.0));\n"
+@"    float annulus = 1.0 - sqrt(max((2.0 - depth) * depth, 0.0));\n"
+@"    float bulge = min(7.5, 0.065 * R) * annulus;\n"
 @"    float2 bent = q - n * bulge;\n"
 @"    // Exactly the host's ScaleToFill formula, including nonzero bounds origin.\n"
 @"    float2 uv = (u.screen.zw + bent / u.lens.z) / u.screen.xy;\n"
 @"    float4 c = yu_freezelens_sample(image, uv, u);\n"
 @"    float3 rgb = c.rgb;\n"
-@"    // Content-dependent chromatic fringes, never a painted rainbow outline.\n"
-@"    float dispersion = 2.4 * smoothstep(0.86, 0.985, rho);\n"
+@"    // Glassify liquid-lens foreground: seven weighted wavelength samples.\n"
+@"    // A rotated normal yields local chromatic fringes on text/lines, not a rainbow border.\n"
+@"    float dispersion = 4.0 * smoothstep(0.82, 0.99, rho);\n"
 @"    if (dispersion > 0.001) {\n"
-@"        float2 delta = n * dispersion / (u.lens.z * u.screen.xy);\n"
-@"        float4 red = yu_freezelens_sample(image, uv + delta, u);\n"
-@"        float4 blue = yu_freezelens_sample(image, uv - delta, u);\n"
-@"        // MTKTextureLoader's CGImage upload is premultiplied; match center alpha.\n"
-@"        rgb.r = red.r * c.a / max(red.a, 0.0001);\n"
-@"        rgb.b = blue.b * c.a / max(blue.a, 0.0001);\n"
+@"        const float ca = 0.9659258, sa = -0.2588190;\n"
+@"        float2 spectralNormal = float2(n.y * ca + n.x * sa, n.x * ca - n.y * sa);\n"
+@"        float2 delta = spectralNormal * dispersion / (u.lens.z * u.screen.xy);\n"
+@"        float3 spectrum = float3(0.0, c.g, 0.0);\n"
+@"        for (int i = 1; i <= 3; ++i) {\n"
+@"            float w = float(i) / 3.0;\n"
+@"            float4 plus = yu_freezelens_sample(image, uv + w * delta, u);\n"
+@"            float4 minus = yu_freezelens_sample(image, uv - w * delta, u);\n"
+@"            // Known sRGB premultiplied upload; keep the center sample's alpha.\n"
+@"            float3 p = plus.rgb * c.a / max(plus.a, 0.0001);\n"
+@"            float3 m = minus.rgb * c.a / max(minus.a, 0.0001);\n"
+@"            spectrum.r += w * p.r;\n"
+@"            spectrum.g += (1.0 - w) * (p.g + m.g);\n"
+@"            spectrum.b += w * m.b;\n"
+@"        }\n"
+@"        rgb = spectrum / float3(2.0, 3.0, 2.0);\n"
 @"    }\n"
 @"    float facing = dot(n, u.light.xy);\n"
 @"    float lit = max(facing, 0.0);\n"
@@ -85,11 +103,55 @@ static NSString *const yu_freezelens_MSL =
 @"    specular += 0.005 * pow(back, 4.0) * fresnel;\n"
 @"    rgb *= 1.0 - shade;\n"
 @"    rgb = mix(rgb, float3(0.96, 0.985, 1.0) * c.a, specular);\n"
+@"    // Subtle spectral environment reflection survives on dark flat content.\n"
+@"    // Only the two directional light lobes reflect: no full-circle color stroke.\n"
+@"    float filmBand = exp(-pow((rho - 0.968) / 0.024, 2.0));\n"
+@"    float film = 0.024 * filmBand * pow(abs(facing), 6.0);\n"
+@"    float phase = 4.4 * facing + 30.0 * (rho - 0.968);\n"
+@"    float3 filmColor = 0.5 + 0.5 * cos(phase + float3(0.0, 2.094395, 4.188790));\n"
+@"    rgb = mix(rgb, filmColor * c.a, film);\n"
 @"    // UNORM texture/target: exactly one explicit decode and one encode, premultiplied AA.\n"
 @"    float3 outputRGB = yu_freezelens_encoded(rgb / max(c.a, 0.0001)) * c.a;\n"
 @"    return float4(outputRGB * coverage, c.a * coverage);\n"
 @"}\n";
 // YU_FREEZELENS_MSL_END
+
+// YU_FREEZELENS_NORMALIZE_BEGIN
+// A single bounded conversion of the immutable CGImage, NOT another screen capture.
+// This owns CoreGraphics' allocation until texture upload completes. No per-gesture bitmap.
+static CGContextRef yu_freezelens_CreateSnapshotContext(CGImageRef image) {
+    if (!image) return NULL;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    if (!width || !height || width > 8192 || height > 8192 ||
+        width > 16777216 / height) return NULL; // <=64 MiB normalized pixels, no overflow.
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!space) return NULL;
+    CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, width * 4, space,
+        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!context) return NULL;
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    // CGImage -> default bitmap CTM preserves raw top-left storage; UIImage orientation
+    // remains a separate UV mapping below. Do not apply UIKit's second Y flip here.
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    return context;
+}
+
+// A second image underneath is the renderer's failure fallback. Only truly opaque
+// samples can cover it without double-compositing alpha; inspect pixels, not CGImage flags.
+static bool yu_freezelens_IsOpaqueSnapshotContext(CGContextRef context) {
+    if (!context) return false;
+    const uint8_t *data = CGBitmapContextGetData(context);
+    size_t width = CGBitmapContextGetWidth(context), height = CGBitmapContextGetHeight(context);
+    size_t row = CGBitmapContextGetBytesPerRow(context);
+    if (!data || !width || !height || width > 8192 || height > 8192 || row < width * 4) return false;
+    for (size_t y = 0; y < height; ++y)
+        for (size_t x = 0; x < width; ++x)
+            if (data[y * row + x * 4 + 3] != 255) return false;
+    return true;
+}
+// YU_FREEZELENS_NORMALIZE_END
 
 static void yu_freezelens_LogFailure(NSString *stage) {
     // Never log the screenshot, its metadata, or a pixel dump.
@@ -182,36 +244,39 @@ static BOOL yu_freezelens_ValidScreen(CGRect bounds, CGPoint center) {
         return nil;
     }
 
-    MTKTextureLoader *loader = [[MTKTextureLoader alloc] initWithDevice:_yu_freezelens_device];
-    NSDictionary<MTKTextureLoaderOption, id> *options = @{
-        MTKTextureLoaderOptionSRGB: @NO,
-        MTKTextureLoaderOptionOrigin: MTKTextureLoaderOriginTopLeft,
-        MTKTextureLoaderOptionTextureUsage: @(MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView),
-        MTKTextureLoaderOptionTextureStorageMode: @(MTLStorageModePrivate),
-        MTKTextureLoaderOptionAllocateMipmaps: @NO,
-        MTKTextureLoaderOptionGenerateMipmaps: @NO
-    };
-    // The only image upload. The view keeps neither still, cgImage nor the loader.
-    _yu_freezelens_texture = [loader newTextureWithCGImage:cgImage options:options error:&error];
+    // Normalize once before uploading: accept P3, grayscale, 16-bit and opaque/alpha
+    // CGImages without relying on MTKTextureLoader's inferred format/alpha contract.
+    CGContextRef snapshotContext = yu_freezelens_CreateSnapshotContext(cgImage);
+    if (!snapshotContext || !CGBitmapContextGetData(snapshotContext)) {
+        if (snapshotContext) CGContextRelease(snapshotContext);
+        yu_freezelens_LogFailure(@"snapshot sRGB normalization");
+        return nil;
+    }
+    if (!yu_freezelens_IsOpaqueSnapshotContext(snapshotContext)) {
+        CGContextRelease(snapshotContext);
+        yu_freezelens_LogFailure(@"transparent snapshot; original image fallback");
+        return nil; // Do not double-composite transparent source pixels over the fallback.
+    }
+    size_t width = CGBitmapContextGetWidth(snapshotContext);
+    size_t height = CGBitmapContextGetHeight(snapshotContext);
+    MTLTextureDescriptor *texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+        width:width height:height mipmapped:NO];
+    texture.usage = MTLTextureUsageShaderRead;
+    texture.storageMode = MTLStorageModeShared;
+    _yu_freezelens_texture = [_yu_freezelens_device newTextureWithDescriptor:texture];
+    if (_yu_freezelens_texture) {
+        _yu_freezelens_texture.label = @"yu_freezelens_normalized_srgb_snapshot";
+        [_yu_freezelens_texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
+            withBytes:CGBitmapContextGetData(snapshotContext)
+            bytesPerRow:CGBitmapContextGetBytesPerRow(snapshotContext)];
+    }
+    CGContextRelease(snapshotContext); // Synchronous upload copied all bytes; release temporary CPU bitmap.
     if (!_yu_freezelens_texture) {
         yu_freezelens_LogFailure(@"snapshot texture");
         return nil;
     }
-    // Some CGImage uploads override the loader's SRGB option. Normalize the actual
-    // format, not just the requested option, so the shader never decodes twice.
-    MTLPixelFormat format = _yu_freezelens_texture.pixelFormat;
-    if (format == MTLPixelFormatRGBA8Unorm_sRGB || format == MTLPixelFormatBGRA8Unorm_sRGB) {
-        MTLPixelFormat rawFormat = format == MTLPixelFormatRGBA8Unorm_sRGB ?
-            MTLPixelFormatRGBA8Unorm : MTLPixelFormatBGRA8Unorm;
-        _yu_freezelens_texture = [_yu_freezelens_texture newTextureViewWithPixelFormat:rawFormat];
-        format = _yu_freezelens_texture.pixelFormat;
-    }
-    if (!_yu_freezelens_texture || (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm)) {
-        yu_freezelens_LogFailure(@"unsupported snapshot color format");
-        return nil; // Preserve the original UIImageView rather than display wrong colors.
-    }
 
-    // Display-oriented normalized UV -> raw CGImage UV. Loader fixes storage origin;
+    // Display-oriented normalized UV -> raw CGImage UV. The bitmap keeps storage origin;
     // the vertex stage already makes local +Y point down, so no second vertical flip.
     switch (still.imageOrientation) {
         case UIImageOrientationUp:

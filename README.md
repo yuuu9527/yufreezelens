@@ -35,20 +35,24 @@ yufreezelens://close
 - 截图/圆镜服务仅注入 SpringBoard。使用可选 `_UICreateScreenUIImage` 获取合成显示，而不是渲染 SpringBoard 自己的视图；接口缺失、失败或截图方向比例不符时不创建遮挡窗口。
 - 轻量 URL 桥与图片 UI 分离，只截获 `yufreezelens`；其他 URL 原样交还原方法。覆盖 UIKit 与 LaunchServices 同步/异步打开路径，先验证目标 selector 和基本 ABI。
 - Darwin notify 使用固定版本状态字，只有受限数值和 freeze/close 两个动作。没有任意文件路径、代码执行或截图传输。通知送达只表示请求已提交，不代表截图成功。
-- 圆镜和背景仍来自同一张静态截图；Metal 对上传一次的纹理按需绘制。镜片中心 0.78R 内保持清晰准确的放大，外圈折射位移最多 0.035R（较 5.3.0 减少约 56%），彩色仅来自外沿最多 2.4pt 的 RGB 采样色散，不画固定彩虹圈。
-- 5.3.1 使用实际格式校验的 UNORM 纹理/目标，在 shader 内显式做一次 sRGB 解码和编码；中心不额外提亮、不加白色遮罩或压暗滤镜。白色反光与倒角明显降低，**镜内上下两条白弧线彻底删除**。圆形、直径与倍率规则不变，不缩小镜片或底图。
+- 圆镜和背景仍来自同一张静态截图；Metal 对上传一次的纹理按需绘制。5.3.2 参考 Glassify 的有符号距离镜面曲线与七采样色散：中心 0.76R 内保持原倍率，外圈柔化折射位移最多 `min(7.5pt, 0.065R)`，外沿最多 4pt 的局部 RGB 色散采用旋转后的采样方向，不画固定彩虹圈。
+- 将截图一次性转换为明确的 sRGB、BGRA8 预乘像素后上传 UNORM 纹理；临时 CPU 位图立即释放，不在拖动时重复转换。shader 显式做一次 sRGB 解码和编码；中心不额外提亮、不加白色遮罩。方向性细高光和两段微弱彩色环境反射使深色背景仍保留玻璃边缘；**镜内上下两条白弧线不恢复**。圆形、直径与倍率规则不变，不缩小镜片或底图。
 - 单个临时非 key UIWindow，镜外触摸阻断；细透明倒角和柔和阴影保留玻璃厚度。此为 **iOS 26 Liquid Glass 风格的自定义渲染**，不是在 iOS16 调用 iOS26 原生 UIGlassEffect，也不承诺与系统材质逐像素相同。
-- 不重新截图、不读取实时背景、不生成拖动逐帧 CPU 位图、不持续启动渲染计时器。Metal 不可用时保留原图放大和高光倒角，降级时没有 GPU 折射。
+- 不重新截图、不读取实时背景、不生成拖动逐帧 CPU 位图、不持续启动渲染计时器。Metal 不可用、转换失败或截图含真实透明像素时保留原图放大和高光倒角，降级时没有 GPU 折射；透明源不叠加第二个半透明图层，避免重复 alpha 合成。
 - 锁屏 API 和监听必须可用才允许截图。延迟请求用 generation 取消，关闭后不会旧回调重开。
 
 ## 构建与验证
 
-公开仓库通过 GitHub Actions 使用固定 `roothide/theos`、iPhoneOS16.5 SDK，双架构 arm64/arm64e，最低系统 15.0。新增液态玻璃渲染为 `5.3.0`，材质去白雾/减弯曲修正为 `5.3.1`；CI 从 control 的三段语义版本读取并追加构建号，不再固定版本。
+公开仓库通过 GitHub Actions 使用固定 `roothide/theos`、iPhoneOS16.5 SDK，双架构 arm64/arm64e，最低系统 15.0。新增液态玻璃渲染为 `5.3.0`，材质去白雾/减弯曲修正为 `5.3.1`，Glassify 参考材质及截图纹理兼容修正为 `5.3.2`；CI 从 control 的三段语义版本读取并追加构建号，不再固定版本。
 
-CI 直接执行生产 URL 解析/状态字代码回归、13 核心文件和 6 手势方法字节一致性检查、玻璃几何/方向映射检查，提取实际嵌入的 MSL 着色器并用 Xcode Metal 2.0 编译和链接；再进行双架构 SDK 语法检查、Theos 编译和 deb 验证：包身份、真实隐根依赖路径、两模块过滤器、Metal/MetalKit 链接、arm64e ptrauth v2、代码页签名哈希及数字 root 所有者。
+CI 直接执行生产 URL 解析/状态字代码回归、13 核心文件和 6 手势方法字节一致性检查、玻璃几何/方向映射与七采样材质模型检查；在 macOS CoreGraphics 实际运行提取的生产像素规范化函数，检查 sRGB/P3、预乘/非预乘 alpha、灰度 8/16 位及非对称行序。提取实际嵌入的 MSL 着色器并用 Xcode Metal 2.0 编译和链接；再进行双架构 SDK 语法检查、Theos 编译和 deb 验证：包身份、真实隐根依赖路径、两模块过滤器、Metal/MetalKit 链接、arm64e ptrauth v2、代码页签名哈希及数字 root 所有者。
 
 **编译和离线检查不等于真机验证。** iOS16.1 上 URL 实际执行进程是否允许注入、Darwin 通知域、私有截图 API、横屏方向及系统手势仍需设备测试。DRM/安全内容可能是黑屏，插件不尝试绕过系统保护。
 
 接口证据：iOS16 runtime [LSApplicationWorkspace](https://github.com/qingralf/iOS16-Runtime-Headers/blob/main/Frameworks/CoreServices.framework/LSApplicationWorkspace.h)；异步回调为 NSDictionary/NSError，而非 BOOL，参考 [OpenSwiftUI 类型声明](https://github.com/OpenSwiftUIProject/OpenSwiftUI/blob/32fc2a4b9f28c11540e840ba130b68ef1739305d/Sources/COpenSwiftUI/Shims/CoreServices/Private/LSApplicationWorkspace.h)。
+
+## 材质参考与许可
+
+局部镜面曲线与加权 RGB 采样改编自 [dotdot911/Glassify](https://github.com/dotdot911/Glassify)，参考提交 `a8e52aa9c015502fb68d5f81687698f11df6977d`，Copyright © 2026 Hung Phan，Apache-2.0。源码及 deb 附带完整 [许可证](layout/usr/share/doc/com.yu.freezelens/Glassify-LICENSE) 和 [修改归属说明](layout/usr/share/doc/com.yu.freezelens/Glassify-NOTICE)。本插件没有集成整个 Glassify 框架，也没有其实时 backdrop、内容 portal 或 lift 动画；这是适配，不是逐像素复刻，更不是物理光学模拟。
 
 by 鱼教兽

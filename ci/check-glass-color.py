@@ -10,10 +10,12 @@ assert 'yu_freezelens_linear(encoded.rgb / max(encoded.a, 0.0001)) * encoded.a' 
 assert 'yu_freezelens_encoded(rgb / max(c.a, 0.0001)) * c.a' in source
 assert 'color.pixelFormat = MTLPixelFormatBGRA8Unorm;' in implementation
 assert '_yu_freezelens_metalView.colorPixelFormat = MTLPixelFormatBGRA8Unorm;' in implementation
-assert 'MTKTextureLoaderOptionSRGB: @NO' in implementation
-assert 'MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView' in implementation
-assert 'newTextureViewWithPixelFormat:rawFormat' in implementation
-assert 'format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm' in implementation
+assert 'texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm' in implementation
+assert 'texture.storageMode = MTLStorageModeShared' in implementation
+assert 'CGColorSpaceCreateWithName(kCGColorSpaceSRGB)' in implementation
+assert 'kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little' in implementation
+assert 'CGContextSetBlendMode(context, kCGBlendModeCopy)' in implementation
+assert 'width > 16777216 / height' in implementation
 assert '0.008 * fresnel + 0.045 * rim' in source and '0.005 * pow(back, 4.0)' in source
 assert '0.006 + 0.022 * back * back' in source
 assert 'yu_freezelens_topReflection' not in ui and 'yu_freezelens_bottomReflection' not in ui
@@ -35,15 +37,16 @@ for x in [i/255 for i in range(256)]+[rng.random() for _ in range(10000)]:
   checks+=1
 assert linear(0)==encoded(0)==0 and abs(encoded(linear(1))-1)<1e-12
 for rho in [i/10000 for i in range(10001)]:
- dispersion=2.4*glass.smooth(.86,.985,rho)
- assert 0<=dispersion<=2.4 and (rho>.86 or dispersion==0)
- annulus=glass.smooth(.78,1,rho);fresnel=glass.smooth(.82,1,rho)**2.5
+ dispersion=4.0*glass.smooth(.82,.99,rho)
+ assert 0<=dispersion<=4.0 and (rho>.82 or dispersion==0)
+ depth=glass.smooth(0,.24,1-rho);annulus=1-math.sqrt(max((2-depth)*depth,0))
+ fresnel=glass.smooth(.82,1,rho)**2.5
  rim=math.exp(-((rho-.980)/.012)**2)
  for facing in (-1,-.5,0,.5,1):
   lit=max(facing,0);back=max(-facing,0)
   specular=lit**7*(.008*fresnel+.045*rim)+.005*back**4*fresnel
   assert 0<=specular<=.0530001
-  assert rho>.78 or (annulus==0 and specular<1e-12)
+  assert rho>.76 or (annulus==0 and specular<1e-12)
   checks+=1
 # Flat content stays neutral in chromatic sampling; only image contrast yields RGB fringes.
 for gray in (0,.05,.2,.5,1):

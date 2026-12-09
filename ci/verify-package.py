@@ -69,7 +69,11 @@ def main():
     assert b'YuFreezeLensViewController' in dll[0].read_bytes() and b'_UICreateScreenUIImage' in dll[0].read_bytes()
     assert b'YuFreezeLensGlassView' in dll[0].read_bytes()
     assert b'yu_freezelens_encoded' in dll[0].read_bytes()
-    assert b'newTextureViewWithPixelFormat:' in dll[0].read_bytes()
+    assert b'yu_freezelens_normalized_srgb_snapshot' in dll[0].read_bytes()
+    assert b'replaceRegion:mipmapLevel:withBytes:bytesPerRow:' in dll[0].read_bytes()
+    assert b'spectrum / float3(2.0, 3.0, 2.0)' in dll[0].read_bytes()
+    assert b'filmBand' in dll[0].read_bytes()
+    assert b'newTextureViewWithPixelFormat:' not in dll[0].read_bytes()
     assert b'yu_freezelens_topReflection' not in dll[0].read_bytes()
     assert b'yu_freezelens_bottomReflection' not in dll[0].read_bytes()
     for slices in binaries[name]:
@@ -79,6 +83,10 @@ def main():
     assert b'yufreezelens' in dll[0].read_bytes() and b'openURL:configuration:completionHandler:' in dll[0].read_bytes()
     assert b'YuFreezeLensViewController' not in dll[0].read_bytes()
   assert len([p for p in files if p.suffix=='.dylib'])==2
+  docs=pathlib.Path(__file__).resolve().parents[1]/'layout/usr/share/doc/com.yu.freezelens'
+  for name in ('Glassify-LICENSE','Glassify-NOTICE'):
+   packaged=[p for p in files if p.name==name];assert len(packaged)==1
+   assert packaged[0].read_bytes()==(docs/name).read_bytes(),'Material license/notice mismatch'
   assert all(p.suffix not in {'.jpg','.mp4','.zip','.env','.py','.xm','.m','.h'} for p in files)
  with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(package)]))) as archive:
   entries=archive.getmembers();assert all(p.uid==0 and p.gid==0 for p in entries)

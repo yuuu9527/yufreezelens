@@ -12,13 +12,19 @@ def shader_source():
 def smooth(a,b,x):
  t=max(0,min(1,(x-a)/(b-a)));return t*t*(3-2*t)
 def check(source):
- assert 'float annulus = smoothstep(0.78, 1.0, rho);' in source
- assert 'float bulge = 0.035 * R * (4.0 * annulus * (1.0 - annulus));' in source
+ assert 'float depth = smoothstep(0.0, 0.24 * R, max(R - r, 0.0));' in source
+ assert 'float annulus = 1.0 - sqrt(max((2.0 - depth) * depth, 0.0));' in source
+ assert 'float bulge = min(7.5, 0.065 * R) * annulus;' in source
  assert '(u.screen.zw + bent / u.lens.z) / u.screen.xy' in source
- assert '2.4 * smoothstep(0.86, 0.985, rho)' in source
+ assert '4.0 * smoothstep(0.82, 0.99, rho)' in source
+ assert 'spectrum / float3(2.0, 3.0, 2.0)' in source
  assert 'return float4(outputRGB * coverage, c.a * coverage);' in source
  implementation=(ROOT/'Sources/YuFreezeLensGlassView.m').read_text()
- assert implementation.count('newTextureWithCGImage:')==1
+ assert implementation.count('yu_freezelens_CreateSnapshotContext(cgImage)')==1
+ assert implementation.count('replaceRegion:MTLRegionMake2D(0, 0, width, height)')==1
+ assert 'MTKTextureLoader' not in implementation.split('// Normalize once')[0]
+ assert 'texture.storageMode = MTLStorageModeShared' in implementation
+ assert 'CGContextRelease(snapshotContext)' in implementation
  assert '_yu_freezelens_metalView.paused = YES' in implementation
  assert '_yu_freezelens_metalView.enableSetNeedsDisplay = YES' in implementation
  assert 'setFragmentBytes:&uniforms' in implementation and 'commandBufferWithUnretainedReferences]' not in implementation
@@ -38,11 +44,12 @@ def check(source):
   R=diameter/2
   previous=-1
   for i in range(10001):
-   rho=i/10000;w=smooth(.78,1,rho);bulge=.035*R*4*w*(1-w)
+   rho=i/10000;depth=smooth(0,.24,1-rho);w=1-math.sqrt(max((2-depth)*depth,0))
+   bulge=min(7.5,.065*R)*w
    bent=R*rho-bulge
-   assert math.isfinite(bent) and 0<=bent<=R+1e-8 and 0<=bulge<=.035*R+1e-8
+   assert math.isfinite(bent) and 0<=bent<=R+1e-8 and 0<=bulge<=min(7.5,.065*R)+1e-8
    assert bent>=previous-1e-8,'Annulus must not fold radial coordinates'
-   assert rho>.78 or bulge==0,'Magnification center must remain planar'
+   assert rho>.76 or bulge==0,'Magnification center must remain planar'
    previous=bent;checks+=1
  for width,height,ox,oy in ((393,852,0,0),(852,393,0,0),(393,852,-71,33)):
   for cx,cy in ((ox,oy),(ox+width/2,oy+height/2),(ox+width,oy+height)):

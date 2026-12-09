@@ -1,6 +1,6 @@
 Package: com.yu.freezelens
 Name: 鱼鱼放大镜
-Version: 5.3.1
+Version: 5.3.2
 Architecture: iphoneos-arm
 Description: 戳链接定格画面，拖着圆镜瞅细节。入口 yufreezelens://freeze，双击或×收摊。
 Maintainer: 鱼教兽
