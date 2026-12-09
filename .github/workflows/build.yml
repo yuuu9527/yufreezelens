@@ -1,0 +1,54 @@
+name: Build FreezeLens
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+  THEOS: ${{ github.workspace }}/theos-roothide
+
+jobs:
+  build:
+    name: Build (roothide)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '15.4'
+      - name: Setup pinned Roothide Theos and iPhoneOS16.5 SDK
+        run: bash ci/setup-roothide.sh
+      - name: Set package version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os,pathlib
+          path=pathlib.Path('control')
+          version='5.2.0-'+os.environ['GITHUB_RUN_NUMBER']
+          lines=path.read_text().splitlines()
+          path.write_text('\n'.join('Version: '+version if line.startswith('Version: ') else line for line in lines)+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('version='+version+'\n')
+          PY
+      - name: Production command regression and both architecture checks
+        run: bash ci/check.sh
+      - name: Build real Roothide package
+        run: sh build.sh roothide
+      - name: Verify package identity, filters, signatures and root ownership
+        run: python3 ci/verify-package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freezelens-roothide
+          path: packages/*.deb
+          if-no-files-found: error
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
+          body: URL 触发定格整屏，拖动玻璃圆镜放大。Roothide 专用；编译及离线检查通过，需真机测试。
+          files: packages/*.deb

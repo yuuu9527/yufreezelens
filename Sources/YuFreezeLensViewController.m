@@ -1,0 +1,327 @@
+#import "YuFreezeLensViewController.h"
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
+
+static CGFloat yu_freezelens_Clamp(CGFloat value, CGFloat low, CGFloat high) {
+    return MIN(MAX(value, low), high);
+}
+
+static CGFloat yu_freezelens_Number(CGFloat value, CGFloat fallback) {
+    return isfinite(value) ? value : fallback;
+}
+
+static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
+    return isfinite(bounds.origin.x) && isfinite(bounds.origin.y) &&
+        isfinite(bounds.size.width * 6.0) && isfinite(bounds.size.height * 6.0) &&
+        bounds.size.width > 0.0 && bounds.size.height > 0.0 &&
+        isfinite(CGRectGetMaxX(bounds)) && isfinite(CGRectGetMaxY(bounds));
+}
+
+@interface YuFreezeLensViewController () <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIImage *frozenImage;
+@property (nonatomic, copy) dispatch_block_t closeHandler;
+@property (nonatomic, strong) UIImageView *backgroundImageView;
+@property (nonatomic, strong) UIView *lens;
+@property (nonatomic, strong) UIView *lensContent;
+@property (nonatomic, strong) UIImageView *lensImageView;
+@property (nonatomic, strong) UILabel *zoomLabel;
+@property (nonatomic, strong) UIButton *closeButton;
+@property (nonatomic, strong) CAGradientLayer *rainbow;
+@property (nonatomic, strong) CAShapeLayer *rimMask;
+@property (nonatomic, strong) CAShapeLayer *outline;
+@property (nonatomic, strong) CAShapeLayer *highlight;
+@property (nonatomic) CGFloat zoom;
+@property (nonatomic) CGFloat requestedDiameter;
+@property (nonatomic) CGFloat effectiveDiameter;
+@property (nonatomic) CGPoint normalizedFocus;
+@property (nonatomic) CGPoint sampleCenter;
+@property (nonatomic) CGRect lastBounds;
+@property (nonatomic) BOOL hasLayout;
+@property (nonatomic) BOOL closed;
+@end
+
+@implementation YuFreezeLensViewController
+
+- (instancetype)initWithImage:(UIImage *)image
+                         zoom:(CGFloat)zoom
+                     diameter:(CGFloat)diameter
+                        focus:(CGPoint)normalizedFocus
+                      onClose:(dispatch_block_t)onClose {
+    // UIKit and the caller's capture/window lifecycle must run on the main thread.
+    if (![NSThread isMainThread]) return nil;
+    UIImage *still = image.images.firstObject ?: image;
+    CGSize size = still.size;
+    if (!still || !isfinite(size.width) || !isfinite(size.height) ||
+        size.width <= 0.0 || size.height <= 0.0) return nil;
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _frozenImage = [still copy]; // Both image views share this immutable snapshot.
+        _closeHandler = [onClose copy];
+        _zoom = yu_freezelens_Clamp(yu_freezelens_Number(zoom, 2.0), 1.0, 6.0);
+        CGFloat requested = yu_freezelens_Number(diameter, 230.0);
+        _requestedDiameter = requested > 0.0 ? yu_freezelens_Clamp(requested, 140.0, 420.0) : 230.0;
+        _normalizedFocus = CGPointMake(yu_freezelens_Clamp(yu_freezelens_Number(normalizedFocus.x, 0.5), 0.0, 1.0),
+                                       yu_freezelens_Clamp(yu_freezelens_Number(normalizedFocus.y, 0.5), 0.0, 1.0));
+        self.modalPresentationStyle = UIModalPresentationFullScreen;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    self.view.opaque = YES;
+    self.view.userInteractionEnabled = YES; // Outside-lens touches stop here, never pass through.
+    self.view.accessibilityViewIsModal = YES;
+
+    self.backgroundImageView = [[UIImageView alloc] initWithImage:self.frozenImage];
+    self.backgroundImageView.contentMode = UIViewContentModeScaleToFill;
+    self.backgroundImageView.userInteractionEnabled = NO;
+    self.backgroundImageView.isAccessibilityElement = NO;
+    [self.view addSubview:self.backgroundImageView];
+
+    self.lens = [[UIView alloc] initWithFrame:CGRectZero];
+    self.lens.backgroundColor = UIColor.clearColor;
+    self.lens.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.lens.layer.shadowOpacity = 0.28f;
+    self.lens.layer.shadowRadius = 12.0;
+    self.lens.layer.shadowOffset = CGSizeMake(0.0, 5.0);
+    self.lens.isAccessibilityElement = YES;
+    self.lens.accessibilityLabel = @"冻结画面放大镜";
+    self.lens.accessibilityHint = @"使用自定操作调整倍率，使用关闭按钮退出";
+    self.lens.accessibilityCustomActions = @[
+        [[UIAccessibilityCustomAction alloc] initWithName:@"放大" target:self selector:@selector(yu_freezelens_accessibilityZoomIn:)],
+        [[UIAccessibilityCustomAction alloc] initWithName:@"缩小" target:self selector:@selector(yu_freezelens_accessibilityZoomOut:)]
+    ];
+    [self.view addSubview:self.lens];
+
+    self.lensContent = [[UIView alloc] initWithFrame:CGRectZero];
+    self.lensContent.clipsToBounds = YES;
+    self.lensContent.userInteractionEnabled = NO;
+    [self.lens addSubview:self.lensContent];
+    self.lensImageView = [[UIImageView alloc] initWithImage:self.frozenImage];
+    self.lensImageView.contentMode = UIViewContentModeScaleToFill;
+    self.lensImageView.userInteractionEnabled = NO;
+    self.lensImageView.isAccessibilityElement = NO;
+    [self.lensContent addSubview:self.lensImageView];
+
+    self.outline = [CAShapeLayer layer];
+    self.outline.fillColor = UIColor.clearColor.CGColor;
+    self.outline.strokeColor = [UIColor colorWithWhite:0.0 alpha:0.26].CGColor;
+    self.outline.lineWidth = 1.0;
+    [self.lens.layer addSublayer:self.outline];
+    self.rainbow = [CAGradientLayer layer];
+    self.rainbow.type = kCAGradientLayerConic;
+    self.rainbow.startPoint = CGPointMake(0.5, 0.5);
+    self.rainbow.endPoint = CGPointMake(0.5, 0.0);
+    self.rainbow.opacity = 0.78f;
+    self.rainbow.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:0.85].CGColor,
+        (id)[UIColor colorWithRed:0.53 green:0.98 blue:0.90 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.35 green:0.66 blue:1.0 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.78 green:0.46 blue:1.0 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:1.0 green:0.52 blue:0.57 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:1.0 green:0.87 blue:0.42 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.53 green:0.98 blue:0.90 alpha:1.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.85].CGColor
+    ];
+    self.rimMask = [CAShapeLayer layer];
+    self.rimMask.fillColor = UIColor.clearColor.CGColor;
+    self.rimMask.strokeColor = UIColor.whiteColor.CGColor;
+    self.rimMask.lineWidth = 2.5;
+    self.rainbow.mask = self.rimMask;
+    [self.lens.layer addSublayer:self.rainbow];
+    self.highlight = [CAShapeLayer layer];
+    self.highlight.fillColor = UIColor.clearColor.CGColor;
+    self.highlight.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.88].CGColor;
+    self.highlight.lineWidth = 1.0;
+    self.highlight.lineCap = kCALineCapRound;
+    [self.lens.layer addSublayer:self.highlight];
+
+    self.zoomLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.zoomLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
+    self.zoomLabel.textAlignment = NSTextAlignmentCenter;
+    self.zoomLabel.textColor = UIColor.whiteColor;
+    self.zoomLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];
+    self.zoomLabel.layer.cornerRadius = 9.0;
+    self.zoomLabel.clipsToBounds = YES;
+    self.zoomLabel.userInteractionEnabled = NO;
+    self.zoomLabel.isAccessibilityElement = NO;
+    [self.lens addSubview:self.zoomLabel];
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(yu_freezelens_panLens:)];
+    pan.maximumNumberOfTouches = 2;
+    pan.delegate = self;
+    [self.lens addGestureRecognizer:pan];
+    UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(yu_freezelens_pinchLens:)];
+    pinch.delegate = self;
+    [self.lens addGestureRecognizer:pinch];
+    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(yu_freezelens_doubleTapLens:)];
+    doubleTap.numberOfTapsRequired = 2;
+    doubleTap.delegate = self;
+    [self.lens addGestureRecognizer:doubleTap];
+
+    self.closeButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.closeButton.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.82];
+    self.closeButton.tintColor = UIColor.whiteColor;
+    self.closeButton.layer.cornerRadius = 22.0;
+    self.closeButton.layer.borderWidth = 0.5;
+    self.closeButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.4].CGColor;
+    UIImageSymbolConfiguration *symbol = [UIImageSymbolConfiguration configurationWithPointSize:17.0 weight:UIImageSymbolWeightSemibold];
+    [self.closeButton setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:symbol] forState:UIControlStateNormal];
+    self.closeButton.accessibilityLabel = @"关闭放大镜";
+    self.closeButton.accessibilityHint = @"退出冻结画面，返回原界面";
+    [self.closeButton addTarget:self action:@selector(yu_freezelens_closeExplicitly) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.closeButton];
+    self.view.accessibilityElements = @[self.closeButton, self.lens];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect bounds = self.view.bounds;
+    if (!yu_freezelens_ValidBounds(bounds)) return;
+    self.backgroundImageView.frame = bounds;
+    CGFloat available = MAX(1.0, MIN(bounds.size.width, bounds.size.height) - 16.0);
+    self.effectiveDiameter = MIN(self.requestedDiameter, available);
+    if (!self.hasLayout || !CGRectEqualToRect(bounds, self.lastBounds)) {
+        self.sampleCenter = CGPointMake(CGRectGetMinX(bounds) + self.normalizedFocus.x * bounds.size.width,
+                                        CGRectGetMinY(bounds) + self.normalizedFocus.y * bounds.size.height);
+    }
+    self.lastBounds = bounds;
+    self.hasLayout = YES;
+    [self yu_freezelens_clampAndRememberCenter];
+    CGFloat d = self.effectiveDiameter;
+    CGRect circle = CGRectMake(0.0, 0.0, d, d);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.lens.bounds = circle;
+    self.lensContent.frame = circle;
+    self.lensContent.layer.cornerRadius = d * 0.5;
+    self.lens.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:circle].CGPath;
+    self.outline.frame = circle;
+    self.outline.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.75, 0.75)].CGPath;
+    self.rainbow.frame = circle;
+    self.rimMask.frame = circle;
+    self.rimMask.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 2.5, 2.5)].CGPath;
+    self.highlight.frame = circle;
+    CGFloat radius = MAX(0.5, d * 0.5 - 4.5);
+    self.highlight.path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(d * 0.5, d * 0.5)
+                                                      radius:radius startAngle:(CGFloat)(M_PI * 1.04)
+                                                    endAngle:(CGFloat)(M_PI * 1.70) clockwise:YES].CGPath;
+    self.zoomLabel.frame = CGRectMake((d - 48.0) * 0.5, MAX(0.0, d - 31.0), 48.0, 18.0);
+    [CATransaction commit];
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    self.closeButton.frame = CGRectMake(CGRectGetMaxX(bounds) - safe.right - 54.0,
+                                        CGRectGetMinY(bounds) + safe.top + 10.0, 44.0, 44.0);
+    [self yu_freezelens_updateLensImage];
+}
+
+- (void)yu_freezelens_clampAndRememberCenter {
+    CGRect b = self.view.bounds;
+    if (!yu_freezelens_ValidBounds(b)) return;
+    // Clamp the actual center, NOT a separate sampling point. At a screen edge
+    // half the lens may be offscreen; >= 70 pt remain on each axis on normal screens.
+    // Keeping the center inside the capture is stricter than the 30 pt visibility floor.
+    self.sampleCenter = CGPointMake(yu_freezelens_Clamp(yu_freezelens_Number(self.sampleCenter.x, CGRectGetMidX(b)), CGRectGetMinX(b), CGRectGetMaxX(b)),
+                                    yu_freezelens_Clamp(yu_freezelens_Number(self.sampleCenter.y, CGRectGetMidY(b)), CGRectGetMinY(b), CGRectGetMaxY(b)));
+    self.normalizedFocus = CGPointMake((self.sampleCenter.x - CGRectGetMinX(b)) / b.size.width,
+                                       (self.sampleCenter.y - CGRectGetMinY(b)) / b.size.height);
+}
+
+- (void)yu_freezelens_updateLensImage {
+    CGRect b = self.view.bounds;
+    if (!self.hasLayout || !yu_freezelens_ValidBounds(b)) return;
+    CGFloat half = self.effectiveDiameter * 0.5;
+    CGFloat z = self.zoom;
+    // The frozen background maps to bounds (ScaleToFill), so subtract bounds.origin.
+    // No capture, blur, bitmap rendering or image allocation occurs during gestures.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.lens.center = self.sampleCenter;
+    self.lensImageView.frame = CGRectMake(half - (self.lens.center.x - CGRectGetMinX(b)) * z,
+                                          half - (self.lens.center.y - CGRectGetMinY(b)) * z,
+                                          b.size.width * z, b.size.height * z);
+    self.zoomLabel.text = [NSString stringWithFormat:@"%.1f×", (double)z];
+    self.lens.accessibilityValue = [NSString stringWithFormat:@"%.1f 倍", (double)z];
+    [CATransaction commit];
+}
+
+- (void)yu_freezelens_panLens:(UIPanGestureRecognizer *)recognizer {
+    if (self.closed || !self.hasLayout) return;
+    if (recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged) {
+        CGPoint delta = [recognizer translationInView:self.view];
+        [recognizer setTranslation:CGPointZero inView:self.view];
+        if (!isfinite(delta.x) || !isfinite(delta.y)) return;
+        self.sampleCenter = CGPointMake(self.sampleCenter.x + delta.x, self.sampleCenter.y + delta.y);
+        [self yu_freezelens_clampAndRememberCenter];
+        [self yu_freezelens_updateLensImage];
+    }
+}
+
+- (void)yu_freezelens_pinchLens:(UIPinchGestureRecognizer *)recognizer {
+    if (self.closed || !self.hasLayout) return;
+    if (recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged) {
+        CGFloat scale = recognizer.scale;
+        recognizer.scale = 1.0; // Incremental deltas: no stale begin-center/zoom during simultaneous pan.
+        if (!isfinite(scale) || scale <= 0.0) return;
+        [self yu_freezelens_setLensZoom:self.zoom * scale];
+    }
+}
+
+- (void)yu_freezelens_setLensZoom:(CGFloat)zoom {
+    if (self.closed) return;
+    self.zoom = yu_freezelens_Clamp(yu_freezelens_Number(zoom, self.zoom), 1.0, 6.0);
+    [self yu_freezelens_updateLensImage];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+       shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return ([gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class] && [other isKindOfClass:UIPinchGestureRecognizer.class]) ||
+           ([gestureRecognizer isKindOfClass:UIPinchGestureRecognizer.class] && [other isKindOfClass:UIPanGestureRecognizer.class]);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (self.closed) return NO;
+    CGPoint p = [touch locationInView:self.lens];
+    CGFloat radius = self.effectiveDiameter * 0.5;
+    return hypot(p.x - radius, p.y - radius) <= radius;
+}
+
+- (BOOL)yu_freezelens_accessibilityZoomIn:(UIAccessibilityCustomAction *)action {
+    if (self.closed) return NO;
+    [self yu_freezelens_setLensZoom:self.zoom + 0.5];
+    return YES;
+}
+
+- (BOOL)yu_freezelens_accessibilityZoomOut:(UIAccessibilityCustomAction *)action {
+    if (self.closed) return NO;
+    [self yu_freezelens_setLensZoom:self.zoom - 0.5];
+    return YES;
+}
+
+- (void)yu_freezelens_doubleTapLens:(UITapGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateRecognized) [self yu_freezelens_closeExplicitly];
+}
+
+- (BOOL)accessibilityPerformEscape {
+    [self yu_freezelens_closeExplicitly];
+    return YES;
+}
+
+- (void)yu_freezelens_closeExplicitly {
+    if (self.closed || ![NSThread isMainThread]) return;
+    self.closed = YES;
+    dispatch_block_t handler = self.closeHandler;
+    self.closeHandler = nil; // Break the callback chain before caller teardown/reentrancy.
+    self.lens.userInteractionEnabled = NO;
+    self.closeButton.enabled = NO;
+    if (handler) handler();
+    // Lifecycle/rotation teardown is Main's responsibility, not an implicit close callback.
+}
+
+- (BOOL)shouldAutorotate { return NO; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+
+@end

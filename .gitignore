@@ -1,0 +1,17 @@
+# Local/build outputs never belong in the public repository
+.theos/
+packages/
+dist/
+theos-roothide/
+__pycache__/
+*.pyc
+*.deb
+*.zip
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.mov
+.env*
+*.env
+.DS_Store
