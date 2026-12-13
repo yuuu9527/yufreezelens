@@ -21,4 +21,7 @@ YuFreezeLensURL_LIBRARIES = substrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
+SUBPROJECTS = URLRegistration
+include $(THEOS_MAKE_PATH)/aggregate.mk
+
 

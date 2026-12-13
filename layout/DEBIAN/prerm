@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+    remove|deconfigure)
+        if command -v uicache >/dev/null 2>&1; then
+            uicache -u /Applications/YuFreezeLensRegistration.app || echo 'FreezeLens: unregister failed; refresh uicache after removal.' >&2
+        fi
+        ;;
+esac
+exit 0

@@ -23,7 +23,7 @@ def signature(data,offset,size):
  assert found>0
  return found
 
-def macho(path):
+def macho(path, substrate=True):
  data=path.read_bytes();assert data[:4]==b'\xca\xfe\xba\xbe';n=struct.unpack_from('>I',data,4)[0];assert n==2
  results=[]
  for index in range(n):
@@ -40,7 +40,12 @@ def macho(path):
     o=struct.unpack_from('<I',d,pos+8)[0];deps.append(d[pos+o:pos+length].split(b'\0')[0].decode())
    pos+=length
   assert minimum==0xf0000 and signed
-  assert '@loader_path/.jbroot/usr/lib/libsubstrate.dylib' in deps,'Expected actual Roothide substrate link path'
+  assert kind==(6 if substrate else 2), 'Expected dylib/application Mach-O type'
+  if substrate:
+   assert '@loader_path/.jbroot/usr/lib/libsubstrate.dylib' in deps,'Expected actual Roothide substrate link path'
+  else:
+   assert all('substrate' not in dep.lower() for dep in deps),'Registration app must not depend on injection'
+   assert '/System/Library/Frameworks/UIKit.framework/UIKit' in deps
   assert all('/var/jb/' not in dep for dep in deps)
   results.append({'cpuSubtype':hex(sub),'minIOS':'15.0','codePageHashes':True,'dependencies':deps})
  assert {x['cpuSubtype'] for x in results}=={'0x0','0x80000002'}
@@ -61,7 +66,7 @@ def main():
  binaries={}
  with tempfile.TemporaryDirectory() as tmp:
   subprocess.run(['dpkg-deb','-x',str(package),tmp],check=True);files=paths(tmp)
-  for name,filter in [('YuFreezeLens',['com.apple.springboard']),('YuFreezeLensURL',['com.apple.UIKit','com.apple.ActionKit'])]:
+  for name,filter in [('YuFreezeLens',['com.apple.springboard']),('YuFreezeLensURL',['com.apple.springboard','com.apple.UIKit','com.apple.ActionKit','com.apple.shortcuts'])]:
    dll=[p for p in files if p.name==name+'.dylib'];plists=[p for p in files if p.name==name+'.plist'];assert len(dll)==len(plists)==1
    assert plistlib.loads(plists[0].read_bytes())=={'Filter':{'Bundles':filter}}
    binaries[name]=macho(dll[0])
@@ -81,13 +86,29 @@ def main():
      assert '/System/Library/Frameworks/MetalKit.framework/MetalKit' in slices['dependencies']
    else:
     assert b'yufreezelens' in dll[0].read_bytes() and b'openURL:configuration:completionHandler:' in dll[0].read_bytes()
+    assert b'applicationOpenURL:' in dll[0].read_bytes() and b'SpringBoard' in dll[0].read_bytes()
     assert b'YuFreezeLensViewController' not in dll[0].read_bytes()
+  registration=[p for p in files if p.name=='YuFreezeLensRegistration'];assert len(registration)==1
+  binaries['YuFreezeLensRegistration']=macho(registration[0],substrate=False)
+  info=registration[0].parent/'Info.plist';assert info in files
+  manifest=plistlib.loads(info.read_bytes())
+  assert manifest['CFBundleIdentifier']=='com.yu.freezelens.urlregistration'
+  assert manifest['SBAppTags']==['hidden']
+  assert manifest['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['yufreezelens']
+  assert b'YuFreezeLensRegistrationDelegate' in registration[0].read_bytes()
+  assert b'_UICreateScreenUIImage' not in registration[0].read_bytes()
   assert len([p for p in files if p.suffix=='.dylib'])==2
   docs=pathlib.Path(__file__).resolve().parents[1]/'layout/usr/share/doc/com.yu.freezelens'
   for name in ('Glassify-LICENSE','Glassify-NOTICE'):
    packaged=[p for p in files if p.name==name];assert len(packaged)==1
    assert packaged[0].read_bytes()==(docs/name).read_bytes(),'Material license/notice mismatch'
   assert all(p.suffix not in {'.jpg','.mp4','.zip','.env','.py','.xm','.m','.h'} for p in files)
+ with tempfile.TemporaryDirectory() as tmp:
+  subprocess.run(['dpkg-deb','-e',str(package),tmp],check=True)
+  for name in ('postinst','prerm'):
+   script=pathlib.Path(tmp)/name
+   source=pathlib.Path(__file__).resolve().parents[1]/'layout/DEBIAN'/name
+   assert script.read_bytes()==source.read_bytes() and script.stat().st_mode&0o111
  with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(['dpkg-deb','--fsys-tarfile',str(package)]))) as archive:
   entries=archive.getmembers();assert all(p.uid==0 and p.gid==0 for p in entries)
  report={'package':package.name,'version':version,'sha256':hashlib.sha256(package.read_bytes()).hexdigest(),'bytes':package.stat().st_size,'binaries':binaries,'rootOwned':True,'runtimeTested':False}

@@ -5,6 +5,8 @@
 #import "YuFreezeLensCommand.h"
 
 static BOOL (*yu_freezelens_originalCanOpen)(id, SEL, NSURL *);
+static void (*yu_freezelens_originalSBOpenVoid)(id, SEL, NSURL *);
+static BOOL (*yu_freezelens_originalSBOpenBool)(id, SEL, NSURL *);
 static BOOL (*yu_freezelens_originalUIOpen)(id, SEL, NSURL *);
 static void (*yu_freezelens_originalUIAsync)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL));
 static void (*yu_freezelens_originalLSAsync)(id, SEL, NSURL *, id, void (^)(NSDictionary *, NSError *));
@@ -13,6 +15,15 @@ static BOOL (*yu_freezelens_originalLSOptions)(id, SEL, NSURL *, NSDictionary *)
 static BOOL (*yu_freezelens_originalLSError)(id, SEL, NSURL *, NSDictionary *, NSError **);
 static BOOL (*yu_freezelens_originalSensitive)(id, SEL, NSURL *, NSDictionary *);
 static BOOL (*yu_freezelens_originalSensitiveError)(id, SEL, NSURL *, NSDictionary *, NSError **);
+
+static void yu_freezelens_sbOpenVoid(id self, SEL selector, NSURL *url) {
+    if (yu_freezelens_isURL(url)) { (void)yu_freezelens_sendURL(url); return; }
+    yu_freezelens_originalSBOpenVoid(self, selector, url);
+}
+static BOOL yu_freezelens_sbOpenBool(id self, SEL selector, NSURL *url) {
+    if (yu_freezelens_isURL(url)) return yu_freezelens_sendURL(url);
+    return yu_freezelens_originalSBOpenBool(self, selector, url);
+}
 
 static BOOL yu_freezelens_canOpen(id self, SEL selector, NSURL *url) {
     if (yu_freezelens_isURL(url)) return YES;
@@ -90,6 +101,16 @@ static void yu_freezelens_install(Class klass, NSString *name, const char *expec
 
 %ctor {
     @autoreleasepool {
+        // OneStepX 1.2-3 OSXOpenURL first uses this SpringBoard override, not UIApplication openURL:.
+        Class springboard = NSClassFromString(@"SpringBoard");
+        Method sbOpen = springboard ? class_getInstanceMethod(springboard, NSSelectorFromString(@"applicationOpenURL:")) : NULL;
+        char sbReturn[32] = {0};
+        if (sbOpen) method_getReturnType(sbOpen, sbReturn, sizeof(sbReturn));
+        const char *sbType = yu_freezelens_skipQualifiers(sbReturn);
+        if (sbType[0] == 'v')
+            yu_freezelens_install(springboard, @"applicationOpenURL:", "v", 3, (IMP)yu_freezelens_sbOpenVoid, (IMP *)&yu_freezelens_originalSBOpenVoid);
+        else if (sbType[0] == 'B' || sbType[0] == 'c')
+            yu_freezelens_install(springboard, @"applicationOpenURL:", "Bc", 3, (IMP)yu_freezelens_sbOpenBool, (IMP *)&yu_freezelens_originalSBOpenBool);
         Class application = NSClassFromString(@"UIApplication");
         yu_freezelens_install(application, @"canOpenURL:", "Bc", 3, (IMP)yu_freezelens_canOpen, (IMP *)&yu_freezelens_originalCanOpen);
         yu_freezelens_install(application, @"openURL:", "Bc", 3, (IMP)yu_freezelens_uiOpen, (IMP *)&yu_freezelens_originalUIOpen);

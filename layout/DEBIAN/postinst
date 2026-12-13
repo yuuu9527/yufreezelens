@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in
+    configure)
+        if ! command -v uicache >/dev/null 2>&1; then
+            echo 'FreezeLens: uicache is required to register yufreezelens URLs.' >&2
+            exit 1
+        fi
+        # Roothide's bootstrap executes this script in its mapped filesystem.
+        # Do not scan other jailbreak roots or create a link in the real /Applications.
+        uicache -p /Applications/YuFreezeLensRegistration.app
+        ;;
+esac
+exit 0

@@ -54,5 +54,5 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
-          body: 镜片不再自带美白：去白雾、减小边缘弯曲、删除上下白弧线；保留圆形与原尺寸倍率，增加细微彩色色散。URL yufreezelens://freeze，拖动/捏合查看，双击或×关闭。Roothide 专用，非原生 iOS26 材质，新外观需真机验收。
+          body: 修复 OneStepX 与快捷指令链接入口：补 SpringBoard applicationOpenURL 拦截，内置隐藏 URL 注册组件；材质、圆形尺寸倍率和冻结操作不变。覆盖安装并重启桌面，退出重开快捷指令。URL yufreezelens://freeze，双击或×关闭。Roothide 专用，真机入口仍需验收。
           files: packages/*.deb
