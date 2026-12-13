@@ -81,6 +81,8 @@ def main():
     assert b'newTextureViewWithPixelFormat:' not in dll[0].read_bytes()
     assert b'yu_freezelens_topReflection' not in dll[0].read_bytes()
     assert b'yu_freezelens_bottomReflection' not in dll[0].read_bytes()
+    assert b'com.yu.freezelens.diagnostic.core.v1' in dll[0].read_bytes()
+    assert b'com.yu.freezelens.diagnostic.probe.v1' in dll[0].read_bytes()
     for slices in binaries[name]:
      assert '/System/Library/Frameworks/Metal.framework/Metal' in slices['dependencies']
      assert '/System/Library/Frameworks/MetalKit.framework/MetalKit' in slices['dependencies']
@@ -88,6 +90,9 @@ def main():
     assert b'yufreezelens' in dll[0].read_bytes() and b'openURL:configuration:completionHandler:' in dll[0].read_bytes()
     assert b'applicationOpenURL:' in dll[0].read_bytes() and b'SpringBoard' in dll[0].read_bytes()
     assert b'YuFreezeLensViewController' not in dll[0].read_bytes()
+    assert b'com.yu.freezelens.diagnostic.sbbridge.v1' in dll[0].read_bytes()
+    assert b'com.yu.freezelens.diagnostic.shortcutbridge.v1' in dll[0].read_bytes()
+    assert b'_dyld_register_func_for_add_image' in dll[0].read_bytes()
   registration=[p for p in files if p.name=='YuFreezeLensRegistration'];assert len(registration)==1
   binaries['YuFreezeLensRegistration']=macho(registration[0],substrate=False)
   info=registration[0].parent/'Info.plist';assert info in files
@@ -97,6 +102,9 @@ def main():
   assert manifest['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['yufreezelens']
   assert b'YuFreezeLensRegistrationDelegate' in registration[0].read_bytes()
   assert b'_UICreateScreenUIImage' not in registration[0].read_bytes()
+  assert b'yu_freezelens_beginProbe' in registration[0].read_bytes()
+  assert b'com.yu.freezelens.diagnostic.probe.v1' in registration[0].read_bytes()
+  assert b'com.yu.freezelens.trigger' not in registration[0].read_bytes()
   assert len([p for p in files if p.suffix=='.dylib'])==2
   docs=pathlib.Path(__file__).resolve().parents[1]/'layout/usr/share/doc/com.yu.freezelens'
   for name in ('Glassify-LICENSE','Glassify-NOTICE'):

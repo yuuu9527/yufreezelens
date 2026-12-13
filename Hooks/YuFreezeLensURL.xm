@@ -3,6 +3,8 @@
 #import <substrate.h>
 #import <string.h>
 #import "YuFreezeLensCommand.h"
+#import "YuFreezeLensDiagnostics.h"
+#import <mach-o/dyld.h>
 
 static BOOL (*yu_freezelens_originalCanOpen)(id, SEL, NSURL *);
 static void (*yu_freezelens_originalSBOpenVoid)(id, SEL, NSURL *);
@@ -83,6 +85,8 @@ static const char *yu_freezelens_skipQualifiers(const char *type) {
     return type;
 }
 static void yu_freezelens_install(Class klass, NSString *name, const char *expected, NSUInteger count, IMP replacement, IMP *original) {
+    // Repeat after class/image loading without wrapping our own replacement again.
+    if (*original) return;
     SEL selector = NSSelectorFromString(name);
     Method method = klass ? class_getInstanceMethod(klass, selector) : NULL;
     if (!method || method_getNumberOfArguments(method) != count) return;
@@ -99,7 +103,7 @@ static void yu_freezelens_install(Class klass, NSString *name, const char *expec
     MSHookMessageEx(klass, selector, replacement, original);
 }
 
-%ctor {
+static void yu_freezelens_installProductionHooks(void) {
     @autoreleasepool {
         // OneStepX 1.2-3 OSXOpenURL first uses this SpringBoard override, not UIApplication openURL:.
         Class springboard = NSClassFromString(@"SpringBoard");
@@ -122,5 +126,47 @@ static void yu_freezelens_install(Class klass, NSString *name, const char *expec
         yu_freezelens_install(workspace, @"openURL:withOptions:error:", "Bc", 5, (IMP)yu_freezelens_lsError, (IMP *)&yu_freezelens_originalLSError);
         yu_freezelens_install(workspace, @"openSensitiveURL:withOptions:", "Bc", 4, (IMP)yu_freezelens_sensitive, (IMP *)&yu_freezelens_originalSensitive);
         yu_freezelens_install(workspace, @"openSensitiveURL:withOptions:error:", "Bc", 5, (IMP)yu_freezelens_sensitiveError, (IMP *)&yu_freezelens_originalSensitiveError);
+        uint32_t status = (springboard ? YU_FREEZELENS_DIAG_SB_CLASS : 0) |
+            (application ? YU_FREEZELENS_DIAG_UI_CLASS : 0) | (workspace ? YU_FREEZELENS_DIAG_LS_CLASS : 0);
+        if (yu_freezelens_originalSBOpenVoid || yu_freezelens_originalSBOpenBool) status |= 1u << 0;
+        if (yu_freezelens_originalCanOpen) status |= 1u << 1;
+        if (yu_freezelens_originalUIOpen) status |= 1u << 2;
+        if (yu_freezelens_originalUIAsync) status |= 1u << 3;
+        if (yu_freezelens_originalLSAsync) status |= 1u << 4;
+        if (yu_freezelens_originalLSOpen) status |= 1u << 5;
+        if (yu_freezelens_originalLSOptions) status |= 1u << 6;
+        if (yu_freezelens_originalLSError) status |= 1u << 7;
+        if (yu_freezelens_originalSensitive) status |= 1u << 8;
+        if (yu_freezelens_originalSensitiveError) status |= 1u << 9;
+        yu_freezelens_diagnosticSet(status);
+    }
+}
+
+// Lifecycle: late framework/class loading must not permanently skip installation.
+static bool yu_freezelens_scanPending;
+static void yu_freezelens_scheduleHookScan(void) {
+    if (__atomic_exchange_n(&yu_freezelens_scanPending, true, __ATOMIC_RELAXED)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __atomic_store_n(&yu_freezelens_scanPending, false, __ATOMIC_RELAXED);
+        yu_freezelens_installProductionHooks();
+    });
+}
+static void yu_freezelens_imageAdded(__unused const struct mach_header *header, __unused intptr_t slide) {
+    // dyld callbacks can hold loader locks: no Objective-C work or hooking here.
+    yu_freezelens_scheduleHookScan();
+}
+%ctor {
+    @autoreleasepool {
+        NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+        if ([bundle isEqualToString:@"com.apple.springboard"])
+            yu_freezelens_diagnosticStart(YU_FREEZELENS_SB_REPLY);
+        else if ([bundle isEqualToString:@"com.apple.shortcuts"])
+            yu_freezelens_diagnosticStart(YU_FREEZELENS_SHORTCUT_REPLY);
+        yu_freezelens_installProductionHooks();
+        _dyld_register_func_for_add_image(yu_freezelens_imageAdded);
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
+                yu_freezelens_scheduleHookScan();
+            }];
     }
 }

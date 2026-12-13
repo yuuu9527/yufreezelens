@@ -10,7 +10,10 @@ assert hook.count('NSClassFromString(')==3
 # LSApplicationWorkspace. Never swizzle that system class in this test.
 hook=hook.replace('NSClassFromString(', 'yu_freezelens_fixtureClass(')
 assert hook.count('%ctor {')==1
-hook=hook.replace('%ctor {','static void yu_freezelens_installProductionHooks(void) {')
+assert hook.count('static void yu_freezelens_installProductionHooks(void) {')==1
+# The installer under test is exact production code; lifecycle is compiled by
+# check.sh and separately checked, not executed against macOS system images.
+hook=hook.split('// Lifecycle:',1)[0]
 assert command.count('BOOL yu_freezelens_sendURL(')==1
 command=command.replace('BOOL yu_freezelens_sendURL(','BOOL yu_freezelens_unusedTransport(')
 prefix=r'''
@@ -47,7 +50,9 @@ BOOL yu_freezelens_sendURL(NSURL *url) { YuFreezeLensCommand c; if(!yu_freezelen
 - (BOOL)applicationOpenURL:(NSURL *)url {(void)url;originalCalls++;return NO;}
 - (int)yu_freezelens_wrongReturn:(NSURL *)url {(void)url;return 7;}
 @end
+static BOOL yu_freezelens_hostsAvailable = YES;
 static Class yu_freezelens_fixtureClass(NSString *name) {
+    if (!yu_freezelens_hostsAvailable) return Nil;
     if ([name isEqualToString:@"UIApplication"]) return YuFreezeLensFixtureApplication.class;
     if ([name isEqualToString:@"SpringBoard"]) return YuFreezeLensFixtureSpringBoard.class;
     return Nil; // absent optional host; do not resolve native macOS workspace
@@ -60,6 +65,12 @@ int main(void) { @autoreleasepool {
     CHECK(yu_freezelens_fixtureClass(@"SpringBoard")==YuFreezeLensFixtureSpringBoard.class);
     CHECK(yu_freezelens_fixtureClass(@"UIApplication")==YuFreezeLensFixtureApplication.class);
     CHECK(yu_freezelens_fixtureClass(@"LSApplicationWorkspace")==Nil);
+    yu_freezelens_hostsAvailable=NO;
+    yu_freezelens_installProductionHooks();CHECK(installs==0);
+    CHECK((yu_freezelens_diagnosticStatus & 0x3ffu)==0);
+    yu_freezelens_hostsAvailable=YES;
+    yu_freezelens_installProductionHooks();CHECK(installs==3);
+    CHECK((yu_freezelens_diagnosticStatus & 0x3ffu)==7);
     yu_freezelens_installProductionHooks();CHECK(installs==3);
     YuFreezeLensFixtureSpringBoard *sb=[YuFreezeLensFixtureSpringBoard new];NSURL *freeze=[NSURL URLWithString:@"yufreezelens://freeze"];
     NSURL *close=[NSURL URLWithString:@"yufreezelens://close"],*web=[NSURL URLWithString:@"https://example.com"];

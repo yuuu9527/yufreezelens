@@ -9,6 +9,7 @@ clang -fobjc-arc -Wall -Werror -ISources -framework Foundation -framework CoreGr
 python3 ci/check-appearance.py
 python3 ci/check-url-entry.py
 python3 ci/test-url-hooks.py "$work/yu-freezelens-urlhooks.mm" --run
+python3 ci/test-diagnostics.py "$work/yu-freezelens-diagnostics.mm" --run
 python3 ci/check-glass.py "$work/yu-freezelens.metal"
 python3 ci/check-glass-color.py
 python3 ci/check-glass-material.py

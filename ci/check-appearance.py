@@ -6,7 +6,9 @@ EXPECTED={'Sources/YuFreezeLensBroker.h': 'c0d752e24383d75557c74e2906fd8bae9c991
 # Filled from the delivered 5.2.0-3 sources, not from the modified working tree.
 # 5.3.3 intentionally repairs these two URL-entry files; check-url-entry.py and
 # the extracted native hook fixture validate them separately. Do not re-pin the core.
-for relative in ('Hooks/YuFreezeLensURL.xm', 'YuFreezeLensURL.plist'):
+# 5.3.3 repairs URL entry; 5.3.4 adds read-only core liveness telemetry.
+# Main startup behavior is checked separately; broker/parser/material stay pinned.
+for relative in ('Hooks/YuFreezeLensURL.xm', 'YuFreezeLensURL.plist', 'Hooks/YuFreezeLensMain.xm'):
  EXPECTED.pop(relative)
 
 
