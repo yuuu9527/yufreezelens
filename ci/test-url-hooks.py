@@ -5,6 +5,10 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 hook=(ROOT/'Hooks/YuFreezeLensURL.xm').read_text()
 command=(ROOT/'Sources/YuFreezeLensCommand.m').read_text()
 hook=hook.replace('#import <UIKit/UIKit.h>','#import <Foundation/Foundation.h>').replace('#import <substrate.h>','')
+assert hook.count('NSClassFromString(')==3
+# Resolve only owned fixture hosts: macOS Foundation can expose a real
+# LSApplicationWorkspace. Never swizzle that system class in this test.
+hook=hook.replace('NSClassFromString(', 'yu_freezelens_fixtureClass(')
 assert hook.count('%ctor {')==1
 hook=hook.replace('%ctor {','static void yu_freezelens_installProductionHooks(void) {')
 assert command.count('BOOL yu_freezelens_sendURL(')==1
@@ -21,18 +25,18 @@ static void MSHookMessageEx(Class c, SEL s, IMP replacement, IMP *original) {
     method_setImplementation(m,replacement);installs++;
 }
 BOOL yu_freezelens_sendURL(NSURL *url) { YuFreezeLensCommand c; if(!yu_freezelens_parseURL(url,&c))return NO;sent++;return YES; }
-@interface UIApplication : NSObject
+@interface YuFreezeLensFixtureApplication : NSObject
 - (BOOL)canOpenURL:(NSURL *)url;
 - (BOOL)openURL:(NSURL *)url;
 @end
-@implementation UIApplication
+@implementation YuFreezeLensFixtureApplication
 - (BOOL)canOpenURL:(NSURL *)url {(void)url;originalCalls++;return NO;}
 - (BOOL)openURL:(NSURL *)url {(void)url;originalCalls++;return NO;}
 @end
-@interface SpringBoard : UIApplication
+@interface YuFreezeLensFixtureSpringBoard : YuFreezeLensFixtureApplication
 - (void)applicationOpenURL:(NSURL *)url;
 @end
-@implementation SpringBoard
+@implementation YuFreezeLensFixtureSpringBoard
 - (void)applicationOpenURL:(NSURL *)url {(void)url;originalCalls++;}
 @end
 @interface YuFreezeLensBoolHost : NSObject
@@ -43,12 +47,21 @@ BOOL yu_freezelens_sendURL(NSURL *url) { YuFreezeLensCommand c; if(!yu_freezelen
 - (BOOL)applicationOpenURL:(NSURL *)url {(void)url;originalCalls++;return NO;}
 - (int)yu_freezelens_wrongReturn:(NSURL *)url {(void)url;return 7;}
 @end
+static Class yu_freezelens_fixtureClass(NSString *name) {
+    if ([name isEqualToString:@"UIApplication"]) return YuFreezeLensFixtureApplication.class;
+    if ([name isEqualToString:@"SpringBoard"]) return YuFreezeLensFixtureSpringBoard.class;
+    return Nil; // absent optional host; do not resolve native macOS workspace
+}
 #define CHECK(x) do { checks++; if(!(x)){fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);exit(1);} }while(0)
 '''
 main=r'''
 int main(void) { @autoreleasepool {
+    printf("Native macOS LSApplicationWorkspace present: %s; fixture resolves only owned hosts\n", NSClassFromString(@"LSApplicationWorkspace") ? "yes" : "no");
+    CHECK(yu_freezelens_fixtureClass(@"SpringBoard")==YuFreezeLensFixtureSpringBoard.class);
+    CHECK(yu_freezelens_fixtureClass(@"UIApplication")==YuFreezeLensFixtureApplication.class);
+    CHECK(yu_freezelens_fixtureClass(@"LSApplicationWorkspace")==Nil);
     yu_freezelens_installProductionHooks();CHECK(installs==3);
-    SpringBoard *sb=[SpringBoard new];NSURL *freeze=[NSURL URLWithString:@"yufreezelens://freeze"];
+    YuFreezeLensFixtureSpringBoard *sb=[YuFreezeLensFixtureSpringBoard new];NSURL *freeze=[NSURL URLWithString:@"yufreezelens://freeze"];
     NSURL *close=[NSURL URLWithString:@"yufreezelens://close"],*web=[NSURL URLWithString:@"https://example.com"];
     NSURL *bad=[NSURL URLWithString:@"yufreezelens://freeze?unknown=1"];
     [sb applicationOpenURL:freeze];CHECK(sent==1 && originalCalls==0);
