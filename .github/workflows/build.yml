@@ -16,13 +16,16 @@ env:
 jobs:
   build:
     name: Build (roothide)
-    runs-on: macos-15-intel
+    # Official macos-15 is Apple Silicon; tools have arm64_sequoia bottles.
+    runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '16.4'
       - name: Setup pinned Roothide Theos and iPhoneOS16.5 SDK
+        timeout-minutes: 12
         run: bash ci/setup-roothide.sh
       - name: Set package version
         id: version

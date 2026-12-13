@@ -3,8 +3,20 @@ set -euo pipefail
 : "${THEOS:?Theos must be outside the project}"
 THEOS_REF=958fea4f779943505b15b93c88bb4db8d97b346d
 SDK_REF=0222fd5413cf4b9af096f37b4621afa2688572f7
-brew install ldid dpkg xz ripgrep
 export PATH="$(brew --prefix)/bin:$PATH"
+# Avoid upgrading the runner's existing tools or building the Intel dependency tree.
+# Each required formula has an arm64_sequoia bottle on the official macos-15 runner.
+missing=()
+for pair in ldid:ldid dpkg-deb:dpkg xz:xz rg:ripgrep; do
+  command="${pair%%:*}"
+  command -v "$command" >/dev/null 2>&1 || missing+=("${pair#*:}")
+done
+if (( ${#missing[@]} )); then
+  brew install --force-bottle "${missing[@]}"
+fi
+for command in ldid dpkg-deb xz rg; do
+  command -v "$command" >/dev/null || { echo "Required tool missing: $command" >&2; exit 1; }
+done
 [[ ! -e "$THEOS" ]]
 git init "$THEOS"
 git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
