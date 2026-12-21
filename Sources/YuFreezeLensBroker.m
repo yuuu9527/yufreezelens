@@ -165,9 +165,10 @@ static BOOL yu_freezelens_unlocked(void) {
     YuFreezeLensWindow *window = scene ? [[YuFreezeLensWindow alloc] initWithWindowScene:scene] : [[YuFreezeLensWindow alloc] initWithFrame:screen];
     window.frame = screen;
     window.backgroundColor = UIColor.blackColor;
-    window.windowLevel = UIWindowLevelAlert + 50;
+    // Stay above the host app, but below alert-level gesture/action panels.
+    window.windowLevel = UIWindowLevelNormal + 1.0;
     window.userInteractionEnabled = YES;
-    window.accessibilityViewIsModal = YES;
+    window.accessibilityViewIsModal = NO;
     __weak typeof(self) weakSelf = self;
     dispatch_block_t close = ^{
         typeof(self) self = weakSelf;

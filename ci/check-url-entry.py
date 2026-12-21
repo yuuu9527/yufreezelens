@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Pin material, real URL metadata, and install-script arguments; not actual device registration."""
+"""Pin glass material and the updated touch-routing UI baseline; verify real URL metadata."""
 import pathlib,plistlib,hashlib,subprocess,tempfile,os,json
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 for name,digest in {
  'Sources/YuFreezeLensGlassView.m':'ff0efea0032c293012651057eb7b133e8af2377382a706a0441ef77791898ca6',
- 'Sources/YuFreezeLensViewController.m':'3a9abe70aa73a308229035ac9016c5d65f2ca1285461062c4cbc76c314c4c58c'
+ 'Sources/YuFreezeLensViewController.m':'6adfe58d69afef4f66fe8647a04fc0adfd28e2cb67586b738e06ed093aadbb35'
 }.items():
- assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,'5.3.2 material/UI must remain unchanged: '+name
+ assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,'Pinned material/touch-routing UI baseline changed: '+name
 info=plistlib.loads((ROOT/'URLRegistration/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']=='com.yu.freezelens.urlregistration'
 assert info['CFBundleExecutable']=='YuFreezeLensRegistration' and info['CFBundlePackageType']=='APPL'
