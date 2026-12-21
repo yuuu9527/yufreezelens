@@ -4,7 +4,7 @@ import pathlib,plistlib,hashlib,subprocess,tempfile,os,json
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 for name,digest in {
  'Sources/YuFreezeLensGlassView.m':'ff0efea0032c293012651057eb7b133e8af2377382a706a0441ef77791898ca6',
- 'Sources/YuFreezeLensViewController.m':'6adfe58d69afef4f66fe8647a04fc0adfd28e2cb67586b738e06ed093aadbb35'
+ 'Sources/YuFreezeLensViewController.m':'5256c9ee3037fc06412346b030f109aab8ab7beeea2669f58fccd7ea0ebb2e46'
 }.items():
  assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,'Pinned material/touch-routing UI baseline changed: '+name
 info=plistlib.loads((ROOT/'URLRegistration/Info.plist').read_bytes())

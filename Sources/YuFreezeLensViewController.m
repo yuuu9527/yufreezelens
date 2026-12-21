@@ -22,14 +22,14 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 // remains frozen; the lower-level UI can still handle a trigger gesture there.
 @interface YuFreezeLensPassthroughView : UIView
 @property (nonatomic, weak) UIView *yu_freezelens_lens;
-@property (nonatomic, weak) UIView *yu_freezelens_closeButton;
+@property (nonatomic, weak) UIButton *yu_freezelens_closeButton;
 @end
 
 @implementation YuFreezeLensPassthroughView
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     (void)event;
     UIView *lens = self.yu_freezelens_lens;
-    UIView *closeButton = self.yu_freezelens_closeButton;
+    UIButton *closeButton = self.yu_freezelens_closeButton;
     if (!lens || !closeButton) return YES; // Do not leak input during view setup.
     CGPoint lensPoint = [lens convertPoint:point fromView:self];
     CGFloat radius = MIN(CGRectGetWidth(lens.bounds), CGRectGetHeight(lens.bounds)) * 0.5;
