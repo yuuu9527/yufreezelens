@@ -2,6 +2,7 @@
 #import "YuFreezeLensGlassView.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <dlfcn.h>
 
 static CGFloat yu_freezelens_Clamp(CGFloat value, CGFloat low, CGFloat high) {
     return MIN(MAX(value, low), high);
@@ -18,6 +19,18 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
         isfinite(CGRectGetMaxX(bounds)) && isfinite(CGRectGetMaxY(bounds));
 }
 
+static UIImage *yu_freezelens_copyComposedImage(void) {
+    // One explicit capture on copy: the composed display already contains the magnifier window.
+    UIImage *(*capture)(void) = (UIImage *(*)(void))dlsym(RTLD_DEFAULT, "_UICreateScreenUIImage");
+    if (!capture) return nil;
+    UIImage *image = nil;
+    @try { image = capture(); }
+    @catch (__unused NSException *exception) { return nil; }
+    if (![image isKindOfClass:[UIImage class]] || !image.CGImage ||
+        image.size.width <= 0.0 || image.size.height <= 0.0) return nil;
+    return image;
+}
+
 @interface YuFreezeLensViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIImage *frozenImage;
 @property (nonatomic, copy) dispatch_block_t closeHandler;
@@ -25,7 +38,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 @property (nonatomic, strong) UIView *lens;
 @property (nonatomic, strong) UIView *lensContent;
 @property (nonatomic, strong) UIImageView *lensImageView;
-@property (nonatomic, strong) UILabel *zoomLabel;
 @property (nonatomic, strong) UIButton *closeButton;
 @property (nonatomic, strong) UIButton *yu_freezelens_copyButton;
 @property (nonatomic, strong) YuFreezeLensGlassView *yu_freezelens_glassView;
@@ -42,6 +54,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 @property (nonatomic) CGRect lastBounds;
 @property (nonatomic) BOOL hasLayout;
 @property (nonatomic) BOOL closed;
+@property (nonatomic) BOOL copying;
 @end
 
 @implementation YuFreezeLensViewController
@@ -62,8 +75,8 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
         _frozenImage = [still copy]; // Both image views share this immutable snapshot.
         _closeHandler = [onClose copy];
         _zoom = yu_freezelens_Clamp(yu_freezelens_Number(zoom, 2.0), 1.0, 6.0);
-        CGFloat requested = yu_freezelens_Number(diameter, 230.0);
-        _requestedDiameter = requested > 0.0 ? yu_freezelens_Clamp(requested, 140.0, 420.0) : 230.0;
+        CGFloat requested = yu_freezelens_Number(diameter, 190.0);
+        _requestedDiameter = requested > 0.0 ? yu_freezelens_Clamp(requested, 140.0, 420.0) : 190.0;
         _normalizedFocus = CGPointMake(yu_freezelens_Clamp(yu_freezelens_Number(normalizedFocus.x, 0.5), 0.0, 1.0),
                                        yu_freezelens_Clamp(yu_freezelens_Number(normalizedFocus.y, 0.5), 0.0, 1.0));
         self.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -164,19 +177,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassRim.mask = self.yu_freezelens_glassRimMask;
     [self.lens.layer addSublayer:self.yu_freezelens_glassRim];
 
-    self.zoomLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.zoomLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightMedium];
-    self.zoomLabel.textAlignment = NSTextAlignmentCenter;
-    self.zoomLabel.textColor = UIColor.whiteColor;
-    self.zoomLabel.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.34];
-    self.zoomLabel.layer.borderWidth = 0.5;
-    self.zoomLabel.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
-    self.zoomLabel.layer.cornerRadius = 9.0;
-    self.zoomLabel.clipsToBounds = YES;
-    self.zoomLabel.userInteractionEnabled = NO;
-    self.zoomLabel.isAccessibilityElement = NO;
-    [self.lens addSubview:self.zoomLabel];
-
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(yu_freezelens_panLens:)];
     pan.maximumNumberOfTouches = 2;
     pan.delegate = self;
@@ -206,7 +206,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     [self.closeButton addTarget:self action:@selector(yu_freezelens_closeExplicitly) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.closeButton];
 
-    // Bottom "仅复制" action: copies the untouched frozen snapshot to the pasteboard,
+    // Bottom "仅复制" action: copies the composed screen including the lens to the pasteboard,
     // never to Photos or files. The button only reacts to an explicit tap.
     self.yu_freezelens_copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *copyConfiguration = [UIButtonConfiguration filledButtonConfiguration];
@@ -223,7 +223,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_copyButton.layer.shadowRadius = 7.0;
     self.yu_freezelens_copyButton.layer.shadowOffset = CGSizeMake(0, 3);
     self.yu_freezelens_copyButton.accessibilityLabel = @"仅复制截图";
-    self.yu_freezelens_copyButton.accessibilityHint = @"把当前定格截图复制到剪贴板并关闭放大镜，不保存到相册或文件";
+    self.yu_freezelens_copyButton.accessibilityHint = @"把当前画面连同放大镜一起复制到剪贴板并关闭，不保存到相册或文件";
     [self.yu_freezelens_copyButton addTarget:self action:@selector(yu_freezelens_copyOnly) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.yu_freezelens_copyButton];
     self.view.accessibilityElements = @[self.closeButton, self.yu_freezelens_copyButton, self.lens];
@@ -262,7 +262,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassRim.frame = circle;
     self.yu_freezelens_glassRimMask.frame = circle;
     self.yu_freezelens_glassRimMask.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 1.4, 1.4)].CGPath;
-    self.zoomLabel.frame = CGRectMake((d - 48.0) * 0.5, MAX(0.0, d - 31.0), 48.0, 18.0);
     [CATransaction commit];
     UIEdgeInsets safe = self.view.safeAreaInsets;
     self.closeButton.frame = CGRectMake(CGRectGetMaxX(bounds) - safe.right - 54.0,
@@ -271,7 +270,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     CGFloat copyWidth = MAX(104.0, ceil(copyFit.width));
     CGFloat copyHeight = MAX(44.0, ceil(copyFit.height));
     self.yu_freezelens_copyButton.frame = CGRectMake(round(CGRectGetMidX(bounds) - copyWidth * 0.5),
-                                       CGRectGetMaxY(bounds) - safe.bottom - copyHeight - 16.0,
+                                       CGRectGetMaxY(bounds) - safe.bottom - copyHeight - 8.0,
                                        copyWidth, copyHeight);
     [self yu_freezelens_updateLensImage];
 }
@@ -307,7 +306,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.yu_freezelens_glassBevel.transform = reflection;
     self.yu_freezelens_glassRim.transform = reflection;
     [self.yu_freezelens_glassView yu_freezelens_updateForBounds:b center:self.sampleCenter zoom:z diameter:self.effectiveDiameter];
-    self.zoomLabel.text = [NSString stringWithFormat:@"%.1f×", (double)z];
     self.lens.accessibilityValue = [NSString stringWithFormat:@"%.1f 倍", (double)z];
     [CATransaction commit];
 }
@@ -374,15 +372,28 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     return YES;
 }
 
-// 仅复制：把原始定格截图放入剪贴板后关闭，不写入相册、文件或网络。
+// 仅复制：把当前合成画面（定格底图 + 放大镜）放入剪贴板后关闭，不写入相册、文件或网络。
 - (void)yu_freezelens_copyOnly {
-    if (self.closed || ![NSThread isMainThread]) return;
-    UIPasteboard.generalPasteboard.image = self.frozenImage;
-    UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
-    [feedback prepare];
-    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
-    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"已复制截图");
-    [self yu_freezelens_closeExplicitly];
+    if (self.closed || self.copying || ![NSThread isMainThread]) return;
+    self.copying = YES;
+    // 复制画面只保留底图与放大镜本身，不带关闭和「仅复制」按钮。
+    self.closeButton.hidden = YES;
+    self.yu_freezelens_copyButton.enabled = NO;
+    self.yu_freezelens_copyButton.hidden = YES;
+    self.lens.userInteractionEnabled = NO;
+    [CATransaction flush];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        YuFreezeLensViewController *strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.closed) return;
+        UIImage *composed = yu_freezelens_copyComposedImage();
+        UIPasteboard.generalPasteboard.image = composed ?: strongSelf.frozenImage;
+        UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
+        [feedback prepare];
+        [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"已复制截图");
+        [strongSelf yu_freezelens_closeExplicitly];
+    });
 }
 
 - (void)yu_freezelens_closeExplicitly {

@@ -25,7 +25,7 @@ BOOL yu_freezelens_parseURL(NSURL *url, YuFreezeLensCommand *outCommand) {
     if (parts.path.length && ![parts.path isEqualToString:@"/"]) return NO;
     uint8_t action = (!host.length || [host isEqualToString:@"freeze"]) ? 1 : ([host isEqualToString:@"close"] ? 2 : 0);
     if (!action) return NO;
-    YuFreezeLensCommand command = {action, 2.5, 230, {0.5, 0.5}, 0};
+    YuFreezeLensCommand command = {action, 2.5, 190, {0.5, 0.5}, 0};
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     for (NSURLQueryItem *item in parts.queryItems) {
         NSString *key = item.name;

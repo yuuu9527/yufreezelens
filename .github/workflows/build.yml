@@ -57,5 +57,5 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
-          body: 在定格放大镜界面底部新增「仅复制」按钮：把原始定格截图复制到剪贴板并关闭，不写入相册、文件或网络；保留右上角 × 与双击关闭。底部按钮位于安全区上方，支持 VoiceOver 播报。材质、尺寸倍率和截图核心不变。覆盖安装并重启桌面；URL yufreezelens://freeze。Roothide 专用，真机修复未保证。
+          body: 底部「仅复制」改为复制当前完整画面（定格底图连同放大镜，不含按钮本身）到剪贴板并关闭，不写入相册、文件或网络；默认镜片直径缩小到 190 pt，隐藏镜内倍率数字浮标，底部按钮位置下移。保留拖动、捏合缩放、右上角 × 与双击关闭。材质、倍率范围和截图核心不变。覆盖安装并重启桌面；URL yufreezelens://freeze。Roothide 专用，真机修复未保证。
           files: packages/*.deb

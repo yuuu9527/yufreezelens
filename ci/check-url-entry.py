@@ -4,7 +4,7 @@ import pathlib,plistlib,hashlib,subprocess,tempfile,os,json
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 for name,digest in {
  'Sources/YuFreezeLensGlassView.m':'ff0efea0032c293012651057eb7b133e8af2377382a706a0441ef77791898ca6',
- 'Sources/YuFreezeLensViewController.m':'346036913d81d95a8362940f09e7e986bd23c8d33f56871572fb9adc10ca2187'
+ 'Sources/YuFreezeLensViewController.m':'18e67d3a0128fddc7fcc7eaa29bf0ed85d14dc2800d9ba99578e9bba2ad6ae61'
 }.items():
  assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,'5.3.2 material/UI must remain unchanged: '+name
 info=plistlib.loads((ROOT/'URLRegistration/Info.plist').read_bytes())
