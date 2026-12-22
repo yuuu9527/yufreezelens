@@ -27,7 +27,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 @property (nonatomic, strong) UIImageView *lensImageView;
 @property (nonatomic, strong) UILabel *zoomLabel;
 @property (nonatomic, strong) UIButton *closeButton;
-@property (nonatomic, strong) UIButton *copyButton;
+@property (nonatomic, strong) UIButton *yu_freezelens_copyButton;
 @property (nonatomic, strong) YuFreezeLensGlassView *yu_freezelens_glassView;
 @property (nonatomic, strong) CAGradientLayer *yu_freezelens_glassBevel;
 @property (nonatomic, strong) CAShapeLayer *yu_freezelens_glassBevelMask;
@@ -208,7 +208,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
 
     // Bottom "仅复制" action: copies the untouched frozen snapshot to the pasteboard,
     // never to Photos or files. The button only reacts to an explicit tap.
-    self.copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.yu_freezelens_copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *copyConfiguration = [UIButtonConfiguration filledButtonConfiguration];
     copyConfiguration.title = @"仅复制";
     copyConfiguration.image = [UIImage systemImageNamed:@"doc.on.doc"];
@@ -217,16 +217,16 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     copyConfiguration.baseBackgroundColor = [UIColor colorWithWhite:0.08 alpha:0.55];
     copyConfiguration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     copyConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(10.0, 18.0, 10.0, 18.0);
-    self.copyButton.configuration = copyConfiguration;
-    self.copyButton.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.copyButton.layer.shadowOpacity = 0.16f;
-    self.copyButton.layer.shadowRadius = 7.0;
-    self.copyButton.layer.shadowOffset = CGSizeMake(0, 3);
-    self.copyButton.accessibilityLabel = @"仅复制截图";
-    self.copyButton.accessibilityHint = @"把当前定格截图复制到剪贴板并关闭放大镜，不保存到相册或文件";
-    [self.copyButton addTarget:self action:@selector(yu_freezelens_copyOnly) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.copyButton];
-    self.view.accessibilityElements = @[self.closeButton, self.copyButton, self.lens];
+    self.yu_freezelens_copyButton.configuration = copyConfiguration;
+    self.yu_freezelens_copyButton.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.yu_freezelens_copyButton.layer.shadowOpacity = 0.16f;
+    self.yu_freezelens_copyButton.layer.shadowRadius = 7.0;
+    self.yu_freezelens_copyButton.layer.shadowOffset = CGSizeMake(0, 3);
+    self.yu_freezelens_copyButton.accessibilityLabel = @"仅复制截图";
+    self.yu_freezelens_copyButton.accessibilityHint = @"把当前定格截图复制到剪贴板并关闭放大镜，不保存到相册或文件";
+    [self.yu_freezelens_copyButton addTarget:self action:@selector(yu_freezelens_copyOnly) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.yu_freezelens_copyButton];
+    self.view.accessibilityElements = @[self.closeButton, self.yu_freezelens_copyButton, self.lens];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -267,10 +267,10 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     UIEdgeInsets safe = self.view.safeAreaInsets;
     self.closeButton.frame = CGRectMake(CGRectGetMaxX(bounds) - safe.right - 54.0,
                                         CGRectGetMinY(bounds) + safe.top + 10.0, 44.0, 44.0);
-    CGSize copyFit = [self.copyButton sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+    CGSize copyFit = [self.yu_freezelens_copyButton sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
     CGFloat copyWidth = MAX(104.0, ceil(copyFit.width));
     CGFloat copyHeight = MAX(44.0, ceil(copyFit.height));
-    self.copyButton.frame = CGRectMake(round(CGRectGetMidX(bounds) - copyWidth * 0.5),
+    self.yu_freezelens_copyButton.frame = CGRectMake(round(CGRectGetMidX(bounds) - copyWidth * 0.5),
                                        CGRectGetMaxY(bounds) - safe.bottom - copyHeight - 16.0,
                                        copyWidth, copyHeight);
     [self yu_freezelens_updateLensImage];
@@ -393,7 +393,7 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.closeHandler = nil; // Break the callback chain before caller teardown/reentrancy.
     self.lens.userInteractionEnabled = NO;
     self.closeButton.enabled = NO;
-    self.copyButton.enabled = NO;
+    self.yu_freezelens_copyButton.enabled = NO;
     if (handler) handler();
     // Lifecycle/rotation teardown is Main's responsibility, not an implicit close callback.
 }
