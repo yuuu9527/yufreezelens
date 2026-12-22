@@ -26,7 +26,7 @@
     message.numberOfLines = 0;
     message.textAlignment = NSTextAlignmentCenter;
     message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    message.text = @"放大镜 5.3.4 · 正在检测实际模块回应…\n\n此页面不会触发截图。";
+    message.text = @"放大镜 5.3.5 · 正在检测实际模块回应…\n\n此页面不会触发截图。";
     [controller.view addSubview:message];
     [NSLayoutConstraint activateConstraints:@[
         [message.centerYAnchor constraintEqualToAnchor:controller.view.centerYAnchor],
@@ -49,7 +49,7 @@
     if (notify_register_check(YU_FREEZELENS_PROBE, &_yu_freezelens_probeToken) != NOTIFY_STATUS_OK ||
         notify_set_state(_yu_freezelens_probeToken, self.yu_freezelens_nonce) != NOTIFY_STATUS_OK ||
         notify_post(YU_FREEZELENS_PROBE) != NOTIFY_STATUS_OK) {
-        self.yu_freezelens_message.text = @"放大镜 5.3.4\n\n系统已识别链接，但诊断通知发送失败。\n不能据此判断注入开关。\n\n请把本页截图发来；这里不会截图自身。";
+        self.yu_freezelens_message.text = @"放大镜 5.3.5\n\n系统已识别链接，但诊断通知发送失败。\n不能据此判断注入开关。\n\n请把本页截图发来；这里不会截图自身。";
         return;
     }
     uint32_t nonce = self.yu_freezelens_nonce;
@@ -77,7 +77,7 @@
     uint32_t shortcut = [self yu_freezelens_statusForToken:self.yu_freezelens_shortcutToken];
     NSString *coreText = !core ? @"SpringBoard 核心：未收到回应" :
         ((core & YU_FREEZELENS_DIAG_STARTED) ? @"SpringBoard 核心：已回应，启动调用已返回" : @"SpringBoard 核心：已回应，启动调用未确认");
-    self.yu_freezelens_message.text = [NSString stringWithFormat:@"放大镜 5.3.4 · 实际回应检测\n\n%@\n\n%@\n\n%@\n\n未回应不等于开关未开启，也可能是通知域隔离或进程未运行。入口数量只证明安装，不证明本次调用经过。\n\n链接仍打开本页：请把截图发来。这里不会触发截图，也不会自动截取自身。", coreText,
+    self.yu_freezelens_message.text = [NSString stringWithFormat:@"放大镜 5.3.5 · 实际回应检测\n\n%@\n\n%@\n\n%@\n\n未回应不等于开关未开启，也可能是通知域隔离或进程未运行。入口数量只证明安装，不证明本次调用经过。\n\n链接仍打开本页：请把截图发来。这里不会触发截图，也不会自动截取自身。", coreText,
         [self yu_freezelens_bridgeText:sb name:@"SpringBoard URL"],
         [self yu_freezelens_bridgeText:shortcut name:@"快捷指令 URL"]];
 }
