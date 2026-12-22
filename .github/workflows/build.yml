@@ -57,5 +57,5 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: 鱼鱼放大镜 v${{ steps.version.outputs.version }}
-          body: 冻结画面保持不变；将放大镜窗口降至普通窗口层级以上，为更高层级的系统/OneStepX 操作面板留出浮上空间（OneStepX 实际覆盖效果需真机确认）；圆镜与关闭按钮区域继续由放大镜接管，镜片外触摸透传以便触发其他手势。圆圈内起手仍用于拖动/捏合。覆盖安装并重启桌面后测试。Roothide 专用。
+          body: 补 URL 钩子延迟装载与幂等安装；诊断页改为随机挑战检测 SpringBoard 核心、URL 桥和快捷指令桥的实际回应。未回应不等于注入开关未开；入口计数不等于实际调用。材质、尺寸倍率和截图核心不变。覆盖安装并重启桌面、彻底重开快捷指令；URL yufreezelens://freeze。若仍打开诊断页，请提供新版页面截图。Roothide 专用，真机修复未保证。
           files: packages/*.deb

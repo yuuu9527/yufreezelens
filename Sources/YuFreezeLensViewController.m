@@ -18,29 +18,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
         isfinite(CGRectGetMaxX(bounds)) && isfinite(CGRectGetMaxY(bounds));
 }
 
-// Let SpringBoard/OneStepX receive touches outside the circular lens. The image
-// remains frozen; the lower-level UI can still handle a trigger gesture there.
-@interface YuFreezeLensPassthroughView : UIView
-@property (nonatomic, weak) UIView *yu_freezelens_lens;
-@property (nonatomic, weak) UIButton *yu_freezelens_closeButton;
-@end
-
-@implementation YuFreezeLensPassthroughView
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    (void)event;
-    UIView *lens = self.yu_freezelens_lens;
-    UIButton *closeButton = self.yu_freezelens_closeButton;
-    if (!lens || !closeButton) return YES; // Do not leak input during view setup.
-    CGPoint lensPoint = [lens convertPoint:point fromView:self];
-    CGFloat radius = MIN(CGRectGetWidth(lens.bounds), CGRectGetHeight(lens.bounds)) * 0.5;
-    BOOL insideLens = lens.userInteractionEnabled && radius > 0.0 &&
-        hypot(lensPoint.x - CGRectGetMidX(lens.bounds), lensPoint.y - CGRectGetMidY(lens.bounds)) <= radius;
-    CGRect closeFrame = [closeButton convertRect:closeButton.bounds toView:self];
-    BOOL insideClose = closeButton.enabled && !closeButton.hidden && CGRectContainsPoint(closeFrame, point);
-    return insideLens || insideClose;
-}
-@end
-
 @interface YuFreezeLensViewController () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIImage *frozenImage;
 @property (nonatomic, copy) dispatch_block_t closeHandler;
@@ -93,18 +70,12 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     return self;
 }
 
-- (void)loadView {
-    YuFreezeLensPassthroughView *root = [[YuFreezeLensPassthroughView alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.view = root;
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
     self.view.opaque = YES;
-    self.view.userInteractionEnabled = YES; // Circular lens and close button stay interactive.
-    self.view.accessibilityViewIsModal = NO; // Do not trap system/underlying gestures in the lens.
+    self.view.userInteractionEnabled = YES; // Outside-lens touches stop here, never pass through.
+    self.view.accessibilityViewIsModal = YES;
 
     self.backgroundImageView = [[UIImageView alloc] initWithImage:self.frozenImage];
     self.backgroundImageView.contentMode = UIViewContentModeScaleToFill;
@@ -125,7 +96,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
         [[UIAccessibilityCustomAction alloc] initWithName:@"放大" target:self selector:@selector(yu_freezelens_accessibilityZoomIn:)],
         [[UIAccessibilityCustomAction alloc] initWithName:@"缩小" target:self selector:@selector(yu_freezelens_accessibilityZoomOut:)]
     ];
-    ((YuFreezeLensPassthroughView *)self.view).yu_freezelens_lens = self.lens;
     [self.view addSubview:self.lens];
 
     self.lensContent = [[UIView alloc] initWithFrame:CGRectZero];
@@ -234,7 +204,6 @@ static BOOL yu_freezelens_ValidBounds(CGRect bounds) {
     self.closeButton.accessibilityHint = @"退出冻结画面，返回原界面";
     [self.closeButton addTarget:self action:@selector(yu_freezelens_closeExplicitly) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.closeButton];
-    ((YuFreezeLensPassthroughView *)self.view).yu_freezelens_closeButton = self.closeButton;
     self.view.accessibilityElements = @[self.closeButton, self.lens];
 }
 
